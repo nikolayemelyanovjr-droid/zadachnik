@@ -1,7 +1,7 @@
 'use strict';
 const base=new URL(self.registration.scope);
 const prefix='zadachnik-mobile-';
-const cacheName=prefix+'2026-12-09-2';
+const cacheName=prefix+'2026-12-09-3';
 const shell=['./','./index.html','./icon.svg','./manifest.webmanifest','./app-192.png','./app-512.png','./app-maskable-512.png','./mobile.js','./supabase-v2.120.0.js','./sync-app.mjs','./sync-merge.mjs','./sync-config.mjs'];
 const assets=new Set(shell.map(path=>new URL(path,base).href));
 self.addEventListener('install',event=>event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(shell.map(path=>new Request(new URL(path,base),{cache:'reload'})))).then(()=>self.skipWaiting())));

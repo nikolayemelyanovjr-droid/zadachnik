@@ -268,7 +268,7 @@ function openSyncDialog(){
  (session?'<p>Аккаунт: <strong>'+escape(session.user.email||'')+'</strong></p>'+
  (allowed&&!owner?'<p>Первая загрузка объединяет записи с этого устройства и из облака. Если одна запись отличается, приложение попросит выбрать версию.</p>'+uiButton('enable','Подключить синхронизацию',true):'')+
  (owner?uiButton('retry','Синхронизировать сейчас'):'')+uiButton('logout','Выйти из аккаунта')+
- (conflicts.length?'<div class="note warn"><strong>Одновременно изменённые записи</strong><ul>'+conflicts.slice(0,8).map(r=>'<li>'+conflictText(r)+'</li>').join('')+'</ul>'+
+ (conflicts.length?'<div class="note warn"><strong>Одновременно изменённые записи: '+conflicts.length+'</strong><ul style="max-height:14rem;overflow:auto" tabindex="0">'+conflicts.map(r=>'<li>'+conflictText(r)+'</li>').join('')+'</ul>'+
  '<p>Загрузите обе версии, если хотите сравнить их. Выбор касается только перечисленных записей.</p>'+
  '<div class="sync-actions">'+uiButton('conflict-backup','Скачать обе версии')+uiButton('prefer-local','Оставить версии этого устройства')+uiButton('prefer-remote','Оставить версии из облака')+'</div></div>':''):
  '<form data-sync-login><label>Почта<input type="email" name="email" required autocomplete="username"></label>'+

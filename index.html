@@ -1649,6 +1649,11 @@ document.addEventListener('change',ev=>{
 
 const archiveTag='zadachnik-workspace-v1', maxArchive=220*1048576;
 let backupBusy=false, importedBackup=null;
+const backupBindingKey='zadachnik-working-v1-linked-account';
+const backupRestoreBlocked='Восстановление отключено в браузере, который уже подключался к синхронизации, даже после выхода из аккаунта. Чтобы открыть копию отдельно, используйте новый профиль браузера и не подключайте в нём синхронизацию.';
+function canRestoreBackup(){
+ try{return !localStorage.getItem(backupBindingKey)}catch{return false}
+}
 const attachmentOwners=s=>[...s.tasks,...s.cols,...Object.values(s.directionInfo||{})];
 const exportText=(obj,name)=>{
  const blob=new Blob([JSON.stringify(obj)],{type:'application/json'}), url=URL.createObjectURL(blob), a=document.createElement('a');
@@ -1666,7 +1671,7 @@ function backupDialog(){
  '<p>Задачи, встречи и вложения хранятся в браузере. При включённой синхронизации копия хранится также в закрытом облаке, не на GitHub. Резервную копию можно перенести в другой браузер вручную.</p>'+
  '<p class="note">Копия содержит ваши данные и файлы без шифрования. Храните её в закрытом месте.</p>'+
  actions(btn('backup-download','Скачать резервную копию','','primary'))+
- '<label class="backup-pick-label">Открыть файл копии<input type="file" id="backup-read" accept=".json,application/json"></label>'+
+ (canRestoreBackup()?'<label class="backup-pick-label">Открыть файл копии<input type="file" id="backup-read" accept=".json,application/json"></label>':'<p class="note">'+backupRestoreBlocked+'</p>')+
  '<div id="backup-feedback" role="status" aria-live="polite"></div>');
 }
 async function downloadBackup(){
@@ -1739,12 +1744,15 @@ function normalizeBackup(raw){
 async function prepareRestore(file){
  if(!file||backupBusy)return;
  importedBackup=null;
- const feedback=q('#backup-feedback');if(feedback)feedback.textContent='Проверяю файл…';
+ const feedback=q('#backup-feedback');
+ if(!canRestoreBackup()){if(feedback)feedback.textContent=backupRestoreBlocked;return}
+ if(feedback)feedback.textContent='Проверяю файл…';
  backupBusy=true;
  try{
   if(file.size>maxArchive)throw Error('Размер файла превышает 220 МБ.');
   const result=normalizeBackup(JSON.parse(await file.text()));
   if(feedback?.isConnected){
+   if(!canRestoreBackup()){feedback.textContent=backupRestoreBlocked;return}
    importedBackup=result;
    feedback.innerHTML='<p>В копии: задач '+result.state.tasks.length+', проектов и процессов '+result.state.cols.length+', встреч '+result.state.events.length+', вложений '+result.files.length+'.</p>'+
    '<p class="note warn">Восстановление заменит записи в этом браузере. Если они нужны, сначала скачайте их копию.</p>'+btn('backup-restore','Заменить данные из копии','','primary');
@@ -1760,7 +1768,9 @@ async function restoreBackup(){
  if(submit)submit.disabled=true;
  if(close)close.disabled=true;
  try{
+  if(!canRestoreBackup())throw Error(backupRestoreBlocked);
   await stageFiles(files);
+  if(!canRestoreBackup())throw Error(backupRestoreBlocked);
   if(!replaceLocalState(state))throw Error('Браузер не смог сохранить записи. Текущие данные не заменены.');
   importedBackup=null;area='';colId='';expanded=false;modal.close();jump('today');say('Данные восстановлены');
  }catch(e){
