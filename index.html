@@ -230,17 +230,23 @@ function reports(){
  panel('Срок в периоде, задача ещё открыта',live.map(t=>row(t,true)).join('')||empty('Нет открытых задач со сроком в периоде.'))+
  panel('Вехи и результаты проектов',notes.map(n=>'<div class="row"><span class="badge">'+h(fmt(n.date))+'</span><div>'+h(n.note)+'<div class="muted">'+h(C(n.col)?.title)+'</div></div></div>').join('')||empty('За этот период вех нет.'))+'</div>';
 }
-function calendar(){
- const mon=step(now,-((parse(now).getDay()+6)%7)+7*calendarOffset);
- let out=hero('Встречи и подготовка','Неделя',fmt(mon)+' – '+fmt(step(mon,6)))+'<div class="tools">'+btn('week','← Назад','-1')+btn('week','Эта неделя','0')+btn('week','Вперёд →','1')+btn('new-event','＋ Встреча','','primary')+'</div><div class="stack">';
- for(let i=0;i<7;i++){
- const d=step(mon,i), es=S.events.filter(e=>!e.removed&&e.date===d).sort((a,b)=>a.time.localeCompare(b.time)), ts=S.tasks.filter(t=>active(t)&&(t.due===d||t.plan===d||(active(t)&&t.follow===d))).sort(order);
- out+=panel(fmt(d,{weekday:'long',day:'numeric',month:'long'}),es.map(evt).join('')+ts.map(t=>row(t)).join('')||empty('Нет запланированных дел.'),d===now?badge('Сегодня','blue'):'');
- }return out+'</div>';
+function calendar(){return window.ZadachnikCalendar?.render()||'<p>Открываю календарь…</p>'}
+
+function sidebarIcon(k){
+ const path={
+  today:'<circle cx="12" cy="12" r="8.6"/><path d="M12 7.3v5l3 1.8"/>',
+  work:'<rect x="3.1" y="7.5" width="17.8" height="12.1" rx="2.1"/><path d="M8.2 7.5V6.2A1.7 1.7 0 0 1 9.9 4.5h4.2a1.7 1.7 0 0 1 1.7 1.7v1.3M3.3 12.3c5.8 2.4 11.6 2.4 17.4 0M12 12.4v2.7"/>',
+  week:'<rect x="3.5" y="5.6" width="17" height="14.8" rx="2.2"/><path d="M7.5 3.8v3.7m9-3.7v3.7M3.7 10h16.6M8 14h.1m3.9 0h.1m3.9 0h.1M8 17.2h.1m3.9 0h.1m3.9 0h.1"/>',
+  meetings:'<circle cx="9.3" cy="8" r="2.9"/><path d="M3.7 19.5v-1.6a5.6 5.6 0 0 1 11.2 0v1.6m.3-14.2a2.9 2.9 0 0 1 0 5.6m2.5 2.2a4.6 4.6 0 0 1 2.6 4.1v2.3"/>',
+  report:'<path d="M5 4v15h15M9 15v-3m4 3V8m4 7V5"/>',
+  archive:'<rect x="3.5" y="4.3" width="17" height="4.1" rx="1"/><path d="M5.2 8.5v10a1.6 1.6 0 0 0 1.6 1.6h10.4a1.6 1.6 0 0 0 1.6-1.6v-10M9.6 12.3h4.8"/>'
+ };
+ return '<svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.72" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+(path[k==='calendar'?'week':k]||'')+'</svg>';
 }
+
 function render(){
- const nav=[['today','◷','Сегодня'],['work','▦','Работа'],['week','▥','Неделя'],['meetings','◫','Встречи'],['report','≋','Отчёт'],['archive','▣','Архив']];
- q('#nav').innerHTML=nav.map(([k,ic,t])=>'<button class="nav" data-a="nav" data-id="'+k+'" '+(page===k?'aria-current="page"':'')+'><span aria-hidden="true">'+ic+'</span><span class="nav-title">'+t+'</span></button>').join('');
+ const nav=[['today','◷','Сегодня'],['work','▦','Работа'],['week','▥','Календарь'],['meetings','◫','Встречи'],['report','≋','Отчёт'],['archive','▣','Архив']];
+ q('#nav').innerHTML=nav.map(([k,ic,t])=>'<button class="nav" data-a="nav" data-id="'+k+'" '+(page===k?'aria-current="page"':'')+'><span class="nav-icon-wrap" aria-hidden="true">'+sidebarIcon(k)+'</span><span class="nav-title">'+t+'</span></button>').join('');
  q('#view').innerHTML=({today:mainToday,work,week:calendar,meetings:meetingsPage,report:reports,archive:archivePage,search:searchPage,alerts:alertsPage}[page])();
  q('#persist').textContent=local?'Данные хранятся только в этом браузере.':'Сохранение недоступно: изменения действуют до закрытия страницы.';
  q('#expand-all')?.addEventListener('toggle',e=>{expanded=e.currentTarget.open});renderHead();
@@ -259,7 +265,7 @@ const actions=s=>'<div class="tools">'+s+'</div>';
 const submit=(v='Сохранить')=>'<button type="submit" class="primary">'+h(v)+'</button>';
 const form=(kind,id,html)=>'<form data-form="'+kind+'" data-id="'+h(id)+'">'+html+'</form>';
 const cols=c=>sel('col',[['','Без проекта / процесса'],...S.cols.map(g=>[g.id,g.title])],c);
-const events=e=>sel('event',[['','Без встречи'],...S.events.map(g=>[g.id,fmt(g.date)+' · '+g.title])],e);
+const events=e=>sel('event',[['','Без встречи'],...S.events.filter(g=>!g.removed||g.id===e).map(g=>[g.id,fmt(g.date)+' · '+g.title])],e);
 const phase=p=>sel('phase',[['','Без уточнения'],['before','До встречи'],['after','После встречи']],p);
 const dchecks=(selected)=>'<fieldset class="wide"><legend>Направления</legend>'+dirs.map(([k,n])=>'<label><input type="checkbox" name="dirs" value="'+h(k)+'" '+(selected.includes(k)?'checked':'')+'>'+h(n)+'</label>').join('')+'</fieldset>';
 const subsection=(title,body)=>'<div class="line"></div><div class="ph"><h3>'+h(title)+'</h3></div>'+body;
@@ -275,12 +281,13 @@ function show(title,sub,body,{taskHead=null,taskId='',stay=false}={}){
 }
 const finish=()=>{save();render()};
 let jump=(p)=>{page=p;render();window.scrollTo(0,0)};
-function newTask(c='',e='',p='',first='task'){
- const context=page==='work'&&area?[area]:[];
- const selected=C(c)&&!C(c).closed?c:'';
- const typeSelector='<fieldset class="record-types"><legend class="sr">Что добавить</legend>'+
- [['task','Задача'],['project','Проект']].map(([value,title])=>'<label class="record-type"><input type="radio" name="record-mode" value="'+value+'" '+(first===value?'checked':'')+'><span>'+title+'</span></label>').join('')+'</fieldset>';
- const detailSelector='<fieldset class="record-types record-detail-mode"><legend class="sr">Режим записи</legend>'+
+function newTask(c='',e='',p='',first='task',existing=null){
+ const context=existing?.dirs||(page==='work'&&area?[area]:[]);
+ const selected=C(c)&&(existing||!C(c).closed)?c:'';
+ const detailsState=existing?'':'hidden disabled';
+ const typeSelector=existing?'<input type="hidden" name="record-mode" value="task">':'<fieldset class="record-types"><legend class="sr">Что добавить</legend>'+
+ [['task','Задача'],['project','Проект'],['meeting','Встреча']].map(([value,title])=>'<label class="record-type"><input type="radio" name="record-mode" value="'+value+'" '+(first===value?'checked':'')+'><span>'+title+'</span></label>').join('')+'</fieldset>';
+ const detailSelector=existing?'<input type="hidden" name="record-depth" value="full">':'<fieldset class="record-types record-detail-mode"><legend class="sr">Режим записи</legend>'+
  [['quick','Быстро'],['full','Подробно']].map(([value,title])=>'<label class="record-type"><input type="radio" name="record-depth" value="'+value+'" '+(value==='quick'?'checked':'')+'><span>'+title+'</span></label>').join('')+'</fieldset>';
  const taskFields='<fieldset class="record-pane" data-record-pane="task" '+(first==='task'?'':'hidden disabled')+'>'+
  '<div class="record-label">Проект <span class="muted">необязательно</span></div>'+
@@ -289,25 +296,44 @@ function newTask(c='',e='',p='',first='task'){
  '<div class="record-options" id="record-project-options" role="listbox" aria-label="Проекты" hidden></div></div>'+
  '<div class="record-meta"><span class="muted" data-pick-state></span><button type="button" class="ghost small-btn" data-record-clear>Без проекта</button></div>'+
  (e?'<p class="muted record-context">Встреча: '+h(E(e)?.title)+'</p>':'')+
- '<fieldset class="record-detail-fields record-task-details" data-record-details hidden disabled>'+
- taskDraftSections(context,e,p)+'</fieldset></fieldset>';
+ '<fieldset class="record-detail-fields record-task-details" data-record-details '+detailsState+'>'+
+ taskDraftSections(context,e,p,existing)+'</fieldset></fieldset>';
  const projectFields='<fieldset class="record-pane" data-record-pane="project" '+(first==='project'?'':'hidden disabled')+'>'+
  '<fieldset class="record-directions"><legend>Направление</legend>'+dirs.map(([id,n])=>'<label><input type="checkbox" name="project-dirs" value="'+h(id)+'" '+(context.includes(id)?'checked':'')+'>'+h(n)+'</label>').join('')+'</fieldset>'+
- '<fieldset class="record-detail-fields" data-record-details hidden disabled>'+fields(label('Описание',memo('project-desc'),true)+label('Ориентир завершения',input('project-end','','date')))+'</fieldset></fieldset>';
- show('Что добавить?','Новая запись',form('new','', '<div class="record-switches">'+typeSelector+detailSelector+'</div>'+
- label('Название',input('title','','text','required maxlength="240" data-focus placeholder="'+(first==='project'?'Например, серия встреч со школами':'Например, уточнить сроки у подрядчика')+'"'))+
- taskFields+projectFields+'<input type="hidden" name="origin-event" value="'+h(e)+'"><input type="hidden" name="origin-phase" value="'+h(p)+'"><input type="hidden" name="origin-dirs" value="'+h(context.join(','))+'">'+
+ '<fieldset class="record-detail-fields" data-record-details hidden disabled>'+fields(label('Описание',memo('project-desc'),true)+label('Ориентир завершения',input('project-end','','date')))+'</fieldset>'+
+ linkedMeetingDraft()+'</fieldset>';
+ const meetingFields='<fieldset class="record-pane" data-record-pane="meeting" '+(first==='meeting'?'':'hidden disabled')+'>'+meetingFormFields(null,'meeting-')+'</fieldset>';
+ show(existing?'Дополнить задачу':'Что добавить?',existing?'Подробная запись':'Новая запись',form('new',existing?.id||'', '<div class="record-switches">'+typeSelector+detailSelector+'</div>'+
+ label('Название',input('title',existing?.title||'','text','required maxlength="240" data-focus placeholder="'+(first==='project'?'Например, серия встреч со школами':first==='meeting'?'Например, встреча с коллегами':'Например, уточнить сроки у подрядчика')+'"'))+
+ taskFields+projectFields+meetingFields+'<input type="hidden" name="origin-event" value="'+h(e)+'"><input type="hidden" name="origin-phase" value="'+h(p)+'"><input type="hidden" name="origin-dirs" value="'+h(context.join(','))+'">'+
  '<p class="note warn task-draft-error" data-draft-error aria-live="polite" hidden></p>'+
- '<p class="muted record-help" data-record-help>Появится вверху «Сегодня» с отметкой «Нужно дополнить».</p>'+actions('<button class="primary" data-record-save type="submit">'+(first==='project'?'Создать проект':'Добавить задачу')+'</button>')));
+ '<p class="muted record-help" data-record-help'+(existing||first==='meeting'?' hidden':'')+'>Появится вверху «Сегодня» с отметкой «Нужно дополнить».</p>'+
+ (existing?'<label class="wide record-reviewed"><span><input type="checkbox" name="details-reviewed" checked> Снять отметку «Нужно дополнить» после сохранения</span></label>':'')+
+ actions('<button class="primary" data-record-save type="submit">'+(existing?'Сохранить задачу':first==='project'?'Создать проект':first==='meeting'?'Добавить встречу':'Добавить задачу')+'</button>'+
+ (existing?btn('task-card','Открыть карточку',existing.id,'ghost')+trashTask(existing):''))));
  const f=md.querySelector('[data-form="new"]');
- bindRecord(f);bindTaskDraft(f);
+ bindRecord(f);bindTaskDraft(f,existing);
+}
+function linkedMeetingDraft(){
+ return '<details class="task-draft-optional" data-inline-meeting><summary>＋ Создать встречу</summary>'+
+ '<label><span><input type="checkbox" name="add-meeting"> Сохранить встречу вместе с записью</span></label>'+
+ '<fieldset data-inline-meeting-fields disabled>'+fields(label('Название встречи',input('linked-title','','text','required maxlength="240"'),true)+
+ label('Дата встречи',input('linked-date',now,'date','required'))+label('Время встречи',input('linked-time','10:00','time','required'))+
+ label('Повестка',memo('linked-note'),true))+'</fieldset></details>';
+}
+function meetingFormFields(e,prefix=''){
+ const dirsPick=dirs.map(([k,n])=>'<label class="direction-choice"><input type="checkbox" name="'+prefix+'dirs" value="'+h(k)+'" '+((e?.dirs||[]).includes(k)?'checked':'')+'> '+h(n)+'</label>').join('');
+ const proj=sel(prefix+'col',[['','Без проекта / процесса'],...S.cols.map(g=>[g.id,g.title])],e?.col);
+ return fields(label('Дата',input(prefix+'date',e?.date||now,'date','required'))+label('Время',input(prefix+'time',e?.time||'10:00','time','required'))+
+ label('Проект',proj,true)+label('Повестка или решение',memo(prefix+'note',e?.note),true))+
+ '<fieldset class="record-directions"><legend>Направление встречи</legend>'+dirsPick+'</fieldset>';
 }
 const taskDrafts=new WeakMap();
 const draftSection=(title,body)=>'<section class="task-draft-section"><h3>'+title+'</h3>'+body+'</section>';
 const draftAdd=(kind,text)=>'<button type="button" class="btn small-btn" data-draft-add="'+kind+'">'+text+'</button>';
-function taskDraftSections(context,e,p){
+function taskDraftSections(context,e,p,existing){
  return '<details class="task-draft-optional" data-record-task-dirs><summary>Направление, если задача без проекта</summary>'+dchecks(context)+'</details>'+
- draftSection('Описание задачи',label('Текст задачи',memo('desc','','placeholder="Что нужно сделать?"'))+
+ draftSection('Описание задачи',label('Текст задачи',memo('desc',existing?.desc||'','placeholder="Что нужно сделать?"'))+
  '<details class="task-draft-optional"><summary>Чек-лист <span data-draft-count="check"></span></summary><ul class="task-draft-list" data-draft-list="check"></ul>'+
  '<div class="card-inline">'+label('Новый пункт',input('draft-check','','text','maxlength="200" placeholder="Например, сверить список"'))+draftAdd('check','Добавить пункт')+'</div></details>'+
  '<details class="task-draft-optional"><summary>Файлы, ссылки и видео <span data-draft-count="media"></span></summary><ul class="task-draft-list" data-draft-list="media"></ul>'+
@@ -316,24 +342,24 @@ function taskDraftSections(context,e,p){
  fields(label('Ссылка',input('draft-url','','text','inputmode="url" maxlength="2000" placeholder="https://…"'))+
  label('Подпись к ссылке',input('draft-link-name','','text','maxlength="200" placeholder="Необязательно"')))+
  actions(draftAdd('link','Добавить ссылку'))+'</details>')+
- draftSection('Дедлайн',fields(label('Дата дедлайна',input('due','','date'))+
- label('Время дедлайна',input('duetime','18:00','time')))+
+ draftSection('Дедлайн',fields(label('Дата дедлайна',input('due',existing?.due||'','date'))+
+ label('Время дедлайна',input('duetime',existing?.duetime||'18:00','time')))+
  '<details class="task-draft-optional"><summary>День работы и приоритет</summary>'+
- fields(label('Запланировать на',input('plan','','date'))+
- '<label><span><input type="checkbox" name="must"> Обязательно сегодня</span></label>')+'</details>')+
- draftSection('Привязать встречу',fields(label('Встреча',events(e))+label('Связь со встречей',phase(p))))+
+ fields(label('Запланировать на',input('plan',existing?.plan||'','date'))+
+ '<label><span><input type="checkbox" name="must" '+(existing?.must?'checked':'')+'> Обязательно сегодня</span></label>')+'</details>')+
+ draftSection('Привязать встречу',fields(label('Встреча',events(e))+label('Связь со встречей',phase(p)))+linkedMeetingDraft())+
  draftSection('Уведомления','<p class="muted task-draft-hint" data-draft-deadline-info>Укажите дедлайн, чтобы включить уведомления до срока.</p>'+
  '<fieldset class="task-draft-defaults" data-draft-defaults disabled><legend class="sr">Уведомления до дедлайна</legend>'+
- '<label><input type="checkbox" name="draft-alert" value="8" checked> За 8 часов</label>'+
- '<label><input type="checkbox" name="draft-alert" value="1" checked> За 1 час</label></fieldset>'+
+ '<label><input type="checkbox" name="draft-alert" value="8" '+(existing?.alertOff?.includes(8)?'':'checked')+'> За 8 часов</label>'+
+ '<label><input type="checkbox" name="draft-alert" value="1" '+(existing?.alertOff?.includes(1)?'':'checked')+'> За 1 час</label></fieldset>'+
  '<details class="task-draft-optional"><summary>Свои напоминания <span data-draft-count="reminder"></span></summary><ul class="task-draft-list" data-draft-list="reminder"></ul>'+
  fields(label('Дата первого сигнала',input('draft-rem-date','','date'))+label('Время сигнала',input('draft-rem-time','','time'))+
  label('Повтор',sel('draft-rem-freq',Object.entries(freqNames),'once'))+label('Текст напоминания',input('draft-rem-text','','text','maxlength="160" placeholder="Необязательно"')))+
  actions(draftAdd('reminder','Добавить напоминание'))+'</details>'+
  '<p class="muted task-draft-hint">В этом прототипе напоминания срабатывают, пока задачник открыт.</p>');
 }
-function bindTaskDraft(f){
- const draft={check:[],media:[],reminder:[],busy:false};
+function bindTaskDraft(f,existing){
+ const draft={check:checks(existing||{}).map(x=>({...x})),media:(existing?.media||[]).map(x=>({...x})),reminder:(existing?.reminders||[]).map(x=>({...x})),busy:false};
  taskDrafts.set(f,draft);
  const field=n=>f.elements.namedItem(n);
  const err=f.querySelector('[data-draft-error]');
@@ -381,12 +407,17 @@ function bindTaskDraft(f){
   f.querySelector('[data-draft-deadline-info]').textContent=due?'По умолчанию включены два уведомления до дедлайна.':'Укажите дедлайн, чтобы включить уведомления до срока.';
  }
  function meetingField(){
-  const linked=!!get('event');
+  const create=f.querySelector('[data-record-pane="task"] [name="add-meeting"]')?.checked;
+  const linked=!!get('event')||create;
   field('phase').disabled=!linked;
+  field('event').disabled=!!create;
  }
  f.addEventListener('change',ev=>{
   if(ev.target.name==='due')deadline();
-  if(ev.target.name==='event')meetingField();
+  if(ev.target.name==='add-meeting'){
+   ev.target.closest('[data-inline-meeting]').querySelector('[data-inline-meeting-fields]').disabled=!ev.target.checked;
+  }
+  if(ev.target.name==='event'||ev.target.name==='add-meeting')meetingField();
   if(ev.target.name!=='draft-files')return;
   let skipped=0;
   for(const file of ev.target.files){
@@ -412,7 +443,7 @@ function bindTaskDraft(f){
  });
  draft.collect=()=>add('check',false)&&add('link',false)&&add('reminder',false);
  draft.message=message;
- deadline();meetingField();
+ ['check','media','reminder'].forEach(repaint);deadline();meetingField();
 }
 async function stageFiles(items){
  const files=items.filter(x=>x.file);
@@ -497,8 +528,10 @@ function bindRecord(f){
   if(ev.target.name!=='record-mode')return;
   const type=ev.target.value;close();
   for(const pane of f.querySelectorAll('[data-record-pane]'))pane.hidden=pane.disabled=pane.dataset.recordPane!==type;
-  f.querySelector('[data-record-save]').textContent=type==='project'?'Создать проект':'Добавить задачу';
-  f.querySelector('[name=title]').placeholder=type==='project'?'Например, серия встреч со школами':'Например, уточнить сроки у подрядчика';
+  f.querySelector('[data-record-save]').textContent=type==='project'?'Создать проект':type==='meeting'?'Добавить встречу':'Добавить задачу';
+  f.querySelector('.record-detail-mode').hidden=type==='meeting';
+  f.querySelector('[data-record-help]').hidden=type==='meeting';
+  f.querySelector('[name=title]').placeholder=type==='project'?'Например, серия встреч со школами':type==='meeting'?'Например, встреча с коллегами':'Например, уточнить сроки у подрядчика';
   info();
  });
  info();
@@ -534,7 +567,7 @@ function taskView(t,{stay=false,editDesc=false}={}){
  (active(t)&&t.follow?'<span><b>Вернуться за ответом:</b> '+h(fmt(t.follow)||'Дата не задана')+'</span>':'')+
  (e?'<span><b>Встреча:</b> '+btn('event',e.title+' · '+fmt(e.date),e.id,'link')+(t.phase==='before'?' · подготовка':t.phase==='after'?' · поручение':'')+'</span>':'');
  show(t.title,'Карточка задачи',main+status+closing+(meta?'<div class="task-meta">'+meta+'</div>':'')+
- actions(open?pencil('edit','Редактировать задачу',t.id)+(t.status==='moved'?btn('move','Уточнить перенос',t.id,'ghost'):''):'')+
+ actions((open?pencil('edit','Редактировать задачу',t.id):'')+trashTask(t)+(open&&t.status==='moved'?btn('move','Уточнить перенос',t.id,'ghost'):''))+
  '<div class="task-secondary">'+reminderPanel(t)+'<details class="task-history"><summary>История · '+t.history.length+'</summary>'+
  (t.history.length?'<ul class="history">'+t.history.slice().reverse().map(x=>historyItem(x)).join('')+'</ul>':'<div class="muted">Действия по задаче появятся здесь.</div>')+'</details>'+
  '<details class="task-more"><summary>Дополнительно</summary>'+actions(open?btn('must',todayMark?'Снять «Обязательно»':'Обязательно сегодня',t.id,'ghost')+
@@ -548,6 +581,8 @@ function taskDeadline(t){
  actions(submit()+btn('task','Назад',t.id))));
 }
 function edit(t){
+ if(!t)return;
+ if(active(t)&&pendingDetails(t))return newTask(t.col,t.event,t.phase,'task',t);
  show('Параметры задачи',t.title,form('edit',t.id,fields(label('Название',input('title',t.title,'text','required maxlength="240" data-focus'),true)+
  label('Описание',memo('desc',t.desc),true)+label('Проект или процесс',cols(t.col),true)+dchecks(t.dirs)+
  label('Вернуться за ответом',input('follow',t.follow,'date'))+
@@ -555,6 +590,14 @@ function edit(t){
  '<label class="wide"><span><input type="checkbox" name="priority" '+(t.priority?'checked':'')+'> Важная задача</span></label>'+
  (pendingDetails(t)?((!t.plan?label('Запланировать на',input('draft-plan','','date')):'')+(!t.due?label('Крайний срок',input('draft-due','','date')):'')+confirmDetails()):''))+
  '<div class="note">Чтобы перенести задачу, нажмите на её статус и выберите «Перенесено». Дедлайн можно изменить нажатием на дату в карточке.</div>'+actions(submit()+btn('task','Назад',t.id))));
+}
+function trashTask(t){
+ return '<button type="button" class="btn pencil-btn task-trash" data-a="delete-task" data-id="'+h(t.id)+'" title="Удалить задачу" aria-label="Удалить задачу">'+
+ '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3.5 0-1 13h-11l-1-13M10 10v7m4-7v7"/></svg></button>';
+}
+function confirmDeleteTask(t){
+ show('Удалить задачу?',t.title,form('delete-task',t.id,'<p class="note warn">Карточка, чек-лист и история задачи будут удалены. При включённой синхронизации задача исчезнет и с других устройств.</p>'+
+ actions('<button class="primary task-delete-confirm" type="submit">Удалить задачу</button>'+btn('task-card','Отмена',t.id,'ghost'))));
 }
 function statusPicker(t){
  const color=statusColors[t.status]||'blue';
@@ -608,6 +651,7 @@ function applyTaskStatus(t,k,note=''){
   log(t,k,{from,to:t.progress,note});
  }else if(!['open','doing'].includes(previous)&&previous!=='moved'){log(t,'reopen')}
  t.status=k;
+ if(k==='doing'&&previous!=='doing')t.startedAt=now;
  log(t,'status',{note:statusNames[previous]+' → '+statusNames[k]});
  finish();taskView(t);revealCurrentStatus();say('Статус: '+statusNames[k]);
 }
@@ -647,10 +691,12 @@ function meeting(e){
  (ts.some(t=>!t.phase)?subsection('Связанные задачи',list('')):'')+actions((e.source?'':pencil('edit-event','Редактировать или перенести встречу',e.id))+btn('export-meeting','Скачать .ics',e.id)));
 }
 function editEvent(e){
- show(e?'Редактировать встречу':'Новая встреча','Личный календарь',form('event',e?.id||'',fields(
- label('Название',input('title',e?.title,'text','required maxlength="240" data-focus'),true)+
- label('Дата',input('date',e?.date||now,'date','required'))+label('Время',input('time',e?.time||'10:00','time','required'))+
- label('Проект',cols(e?.col),true)+label('Повестка или решение',memo('note',e?.note),true))+actions(submit())));
+ show(e?'Редактировать встречу':'Новая встреча','Личный календарь',form('event',e?.id||'',
+ label('Название',input('title',e?.title,'text','required maxlength="240" data-focus'),true)+meetingFormFields(e)+actions(submit())));
+}
+function makeLinkedMeeting(s,d,col,assigned){
+ if(!d.has('add-meeting'))return null;
+ return {id:uid(),title:s('linked-title'),date:s('linked-date'),time:s('linked-time'),col,dirs:assigned||[],note:s('linked-note')};
 }
 document.addEventListener('keydown',ev=>{
  const picker=modal.open&&md.querySelector('.task-state[open]');
@@ -671,7 +717,9 @@ document.addEventListener('click',async ev=>{
  case 'root':area='';colId='';jump('work');break;
  case 'area':area=id;colId='';jump('work');break;
  case 'col':if(c){if(!c.dirs.includes(area))area=c.dirs[0]||'';colId=id;if(modal.open)modal.close();jump('work')}break;
- case 'task':if(t)taskView(t);break;
+ case 'task':if(t){if(active(t)&&pendingDetails(t))edit(t);else taskView(t)}break;
+ case 'task-card':if(t)taskView(t);break;
+ case 'delete-task':if(t)confirmDeleteTask(t);break;
  case 'set-task-status':if(t)chooseStatus(t,b.dataset.extra);break;
  case 'filter-all':changeFilter(id,statusKeys);break;
  case 'filter-reset':changeFilter(id,filterDefaults(id));break;
@@ -709,22 +757,41 @@ document.addEventListener('submit',async ev=>{
  const ds=d.getAll('dirs').filter(x=>dirs.some(dir=>dir[0]===x));const e=E(s('event'));
  if(['new','edit','col','event'].includes(k)&&!s('title'))return say('Укажите название.');
  if(['move','failed','result','close-col'].includes(k)&&!s('note'))return say('Добавьте короткое пояснение.');
+ if(k==='delete-task'){
+  if(!t)return;
+  const next={...S,tasks:S.tasks.filter(x=>x.id!==id),alerts:(S.alerts||[]).filter(x=>x.id!==id)};
+  if(!replaceLocalState(next))return say('Не удалось удалить задачу.');
+  document.dispatchEvent(new Event('zadachnik-local-saved'));
+  modal.close();render();say('Задача удалена');return;
+ }
  if(k==='new'){
- const quick=s('record-depth')!=='full', flag=quick?Date.now():0, draft=taskDrafts.get(f);
+ const editing=!!t;
+ if(id&&(!t||!active(t)))return say('Эта задача больше недоступна для дополнения.');
+ const quick=!editing&&s('record-depth')!=='full', flag=quick?Date.now():0, draft=taskDrafts.get(f);
  if(draft?.busy)return;
+ if(d.has('add-meeting')&&(!s('linked-title')||!s('linked-date')||!s('linked-time')))return say('Заполни название, дату и время новой встречи.');
+ if(s('record-mode')==='meeting'){
+  const picked=d.getAll('meeting-dirs').filter(x=>dirs.some(dir=>dir[0]===x));
+  const item={id:uid(),title:s('title'),date:s('meeting-date'),time:s('meeting-time'),col:C(s('meeting-col'))?.id||'',dirs:picked,note:s('meeting-note')};
+  if(!item.date||!item.time)return say('Укажи дату и время встречи.');
+  S.events.push(item);finish();meeting(item);say('Встреча создана');return;
+ }
  if(s('record-mode')==='project'){
   const picked=d.getAll('project-dirs').filter(x=>dirs.some(dir=>dir[0]===x));
   if(!picked.length){say('Выбери хотя бы одно направление.');f.querySelector('[name="project-dirs"]')?.focus();return}
   const item={id:uid(),kind:'project',title:s('title'),dirs:picked,desc:s('project-desc'),end:s('project-end'),closed:'',needsDetailsAt:flag};
-  S.cols.push(item);area=picked.includes(area)?area:picked[0];colId=item.id;
-  finish();modal.close();jump(quick?'today':'work');say(quick?'Проект вверху «Сегодня»':'Проект создан');return;
+  const event=makeLinkedMeeting(s,d,item.id,picked);
+  S.cols.push(item);if(event)S.events.push(event);area=picked.includes(area)?area:picked[0];colId=item.id;
+  finish();modal.close();jump(quick?'today':'work');say(event?'Проект и встреча созданы':quick?'Проект вверху «Сегодня»':'Проект создан');return;
  }
  if(f.querySelector('[data-pick-input]')?.value.trim()&&!s('col')){
   say('Выбери проект из списка или оставь задачу без проекта.');
   f.querySelector('[data-pick-input]').focus();return;
  }
- const parent=C(s('col')), linked=quick?E(s('origin-event')):e;
- const assignedDirs=quick&&!parent?s('origin-dirs').split(',').filter(k=>dirs.some(dir=>dir[0]===k)):ds;
+ const parent=C(s('col'));
+ const assignedDirs=editing&&parent?(t.dirs||[]):quick&&!parent?s('origin-dirs').split(',').filter(k=>dirs.some(dir=>dir[0]===k)):ds;
+ const newMeeting=makeLinkedMeeting(s,d,parent?.id||'',parent?.dirs||assignedDirs);
+ const linked=newMeeting||(quick?E(s('origin-event')):e);
  if(!quick&&draft&&!draft.collect())return;
  if(!quick&&draft?.media.some(x=>x.file)){
   const close=md.querySelector('[data-a="close"]');
@@ -735,10 +802,27 @@ document.addEventListener('submit',async ev=>{
   }finally{draft.busy=false;f.inert=false;close.disabled=false}
  }
  const at=Date.now();
- const details=!quick&&draft?{checks:draft.check,media:draft.media.map(({file,...entry})=>entry),reminders:draft.reminder.map(r=>({...r,created:at})),
+ const details=!quick&&draft?{checks:draft.check,media:draft.media.map(({file,...entry})=>entry),reminders:draft.reminder.map(r=>({...r,created:r.created??at})),
  alertOff:s('due')?[8,1].filter(n=>!d.getAll('draft-alert').includes(String(n))):[]}: {};
- const tNew=task(uid(),s('title'),{dirs:assignedDirs,col:parent?.id||'',event:linked?.id||'',phase:linked?(quick?s('origin-phase'):s('phase')):'',desc:s('desc'),due:s('due'),duetime:s('duetime')||'18:00',alertsAfter:at,plan:s('plan'),must:d.has('must')?now:'',needsDetailsAt:flag,...details});
- log(tNew,'created',quick?{note:'Быстрая запись. Нужно дополнить.'}:{});S.tasks.push(tNew);finish();
+ const values={title:s('title'),dirs:assignedDirs,col:parent?.id||'',event:linked?.id||'',phase:linked?(quick?s('origin-phase'):s('phase')):'',desc:s('desc'),due:s('due'),duetime:s('duetime')||'18:00',plan:s('plan'),must:d.has('must')?(t?.must||now):'',...details};
+ const oldDue=t?.due||'', oldTime=t?.duetime||'18:00';
+ if(editing){
+  if(oldDue!==values.due||oldTime!==values.duetime){
+   values.alertsAfter=at;
+   log(t,'deadline',{note:values.due?'Дедлайн: '+fmt(values.due)+' · '+values.duetime:'Дедлайн снят.'});
+  }
+  const hadChecks=checks(t).length;
+  Object.assign(t,values);
+  if(checks(t).length)recalc(t,'Изменён чек-лист.');
+  else if(hadChecks&&t.progress){const from=t.progress;t.progress=0;log(t,'progress',{from,to:0,note:'Чек-лист очищен.'})}
+  if(d.has('details-reviewed')&&pendingDetails(t)){t.needsDetailsAt=0;log(t,'details',{note:'Отметка «Нужно дополнить» снята.'})}
+  if(newMeeting)S.events.push(newMeeting);
+  finish();taskView(t);say('Задача дополнена');return;
+ }
+ const tNew=task(uid(),values.title,{...values,alertsAfter:at,needsDetailsAt:flag});
+ log(tNew,'created',quick?{note:'Быстрая запись. Нужно дополнить.'}:{});S.tasks.push(tNew);
+ if(newMeeting)S.events.push(newMeeting);
+ finish();
  if(quick){modal.close();jump('today');say('Задача вверху «Сегодня»')}else{taskView(tNew);say('Задача записана')}return;
  }
  if(k==='task-desc'){
@@ -786,7 +870,7 @@ document.addEventListener('submit',async ev=>{
  (S.notes??=[]).push({id:uid(),col:c.id,date:now,note:s('note')});finish();modal.close();say('Результат добавлен в отчёт');return;
  }
  if(k==='event'){
- const old=E(id);const item={id:id||uid(),title:s('title'),date:s('date'),time:s('time'),col:s('col'),note:s('note'),moved:!!(old?.moved||(old&&(old.date!==s('date')||old.time!==s('time'))))};
+ const old=E(id);const item={id:id||uid(),title:s('title'),date:s('date'),time:s('time'),col:C(s('col'))?.id||'',dirs:ds,note:s('note'),moved:!!(old?.moved||(old&&(old.date!==s('date')||old.time!==s('time'))))};
  if(old)Object.assign(old,item);else S.events.push(item);
  finish();meeting(item);say('Встреча сохранена');return;
  }
@@ -1238,7 +1322,7 @@ const ICAL=(()=>{const module={exports:{}};const exports=module.exports;
 return module.exports;})();</script>
 <script>
 'use strict';
-const tabLabels={today:'Сегодня',work:'Работа',week:'Неделя',meetings:'Встречи',report:'Отчёт',archive:'Архив',search:'Поиск',alerts:'Уведомления'};
+const tabLabels={today:'Сегодня',work:'Работа',week:'Календарь',meetings:'Встречи',report:'Отчёт',archive:'Архив',search:'Поиск',alerts:'Уведомления'};
 const navTrail=[];
 let lastRoute={page:'today',area:'',col:'',query:''}, justBack=false;
 const materialsOpen=new Set();
@@ -1720,7 +1804,7 @@ function normalizeBackup(raw){
  const cols=list(s.cols).map(x=>{obj(x);return {id:ident(x.id),kind:x.kind==='process'?'process':'project',title:str(x.title,240),desc:str(x.desc),dirs:ids(x.dirs),end:day(x.end),closed:day(x.closed),media:media(x.media),needsDetailsAt:number(x.needsDetailsAt,1e15)}});
  const tasks=list(s.tasks).map(x=>{
   obj(x);return task(ident(x.id),str(x.title,240),{...fields(x,['desc','result','moveReason']),col:ident(x.col),event:ident(x.event),
-   phase:['before','after'].includes(x.phase)?x.phase:'',dirs:ids(x.dirs),status:statusKeys.includes(x.status)?x.status:'open',
+   phase:['before','after'].includes(x.phase)?x.phase:'',startedAt:day(x.startedAt),dirs:ids(x.dirs),status:statusKeys.includes(x.status)?x.status:'open',
    due:day(x.due),duetime:time(x.duetime)||'18:00',plan:day(x.plan),follow:day(x.follow),closed:day(x.closed),must:day(x.must),priority:!!x.priority,
    progress:number(x.progress),previousProgress:x.previousProgress===undefined?undefined:number(x.previousProgress),needsDetailsAt:number(x.needsDetailsAt,1e15),
    history:list(x.history??[]).map(r=>{obj(r);const type=str(r.type,25);return {type,date:day(r.date),note:str(r.note),field:['due','plan'].includes(r.field)?r.field:'',
@@ -1731,7 +1815,7 @@ function normalizeBackup(raw){
     freq:['once','daily','weekly'].includes(r.freq)?r.freq:'once',text:str(r.text,160),created:Date.now()}}).filter(r=>r.date&&r.time)});
  });
  const events=list(s.events).map(x=>{obj(x);return {...fields(x,['title','note','location','calendar','source','sourceKey','externalKey','uid','rrKey','sig'],6000),
-  id:ident(x.id),col:ident(x.col),date:day(x.date),endDate:day(x.endDate),time:time(x.time),endTime:time(x.endTime),moved:!!x.moved,removed:!!x.removed}});
+  id:ident(x.id),col:ident(x.col),dirs:ids(x.dirs),date:day(x.date),endDate:day(x.endDate),time:time(x.time),endTime:time(x.endTime),moved:!!x.moved,removed:!!x.removed}});
  for(const group of [tasks,cols,events])if(group.some(x=>!x.id||!x.title)||new Set(group.map(x=>x.id)).size!==group.length)throw Error('В копии есть записи без названия или с повторяющимися идентификаторами.');
  const notes=list(s.notes??[]).map(x=>{obj(x);return {id:ident(x.id)||undefined,col:ident(x.col),date:day(x.date),note:str(x.note)}});
  const directionInfo=Object.fromEntries(dirs.flatMap(([id,title])=>{
@@ -1891,7 +1975,7 @@ function renderQuick(force=false){
  const terms=wordsFor(value), all=matches(value), icons={task:'✓',col:'▦',dir:'▥',all:'≋'};
  displayed=all.slice(0,6);
  if(all.length)displayed.push(record('all','','Все совпадения · '+all.length,'Открыть страницу поиска',[]));
- list.innerHTML=displayed.map((x,i)=>'<div id="quick-option-'+i+'" role="option" aria-selected="false" class="quick-choice '+(x.kind==='all'?'all':'')+'" data-index="'+i+'"><span class="quick-glyph" aria-hidden="true">'+icons[x.kind]+'</span><span><strong>'+(x.kind==='all'?h(x.title):highlight(x.title,terms))+'</strong><small>'+h(x.sub)+'</small></span><span class="quick-chevron" aria-hidden="true">›</span></div>').join('');
+ list.innerHTML=displayed.map((x,i)=>'<div id="quick-option-'+i+'" role="option" aria-selected="false" class="quick-choice '+(x.kind==='all'?'all':'')+'" data-index="'+i+'" data-record-kind="'+h(x.kind)+'" data-record-id="'+h(x.id)+'"><span class="quick-glyph" aria-hidden="true">'+icons[x.kind]+'</span><span><strong>'+(x.kind==='all'?h(x.title):highlight(x.title,terms))+'</strong><small>'+h(x.sub)+'</small></span><span class="quick-chevron" aria-hidden="true">›</span></div>').join('');
  cursor=-1;list.hidden=!all.length;emptyBox.hidden=!!all.length;pop.hidden=false;
  field.setAttribute('aria-expanded','true');field.removeAttribute('aria-activedescendant');
  live.textContent=all.length?'Совпадений: '+all.length+'. Используйте стрелки и Enter.':'Совпадений нет.';
@@ -2038,7 +2122,7 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 .record-type input:checked+span{background:#fff;color:#1c4680;box-shadow:0 1px 5px #25467020;font-weight:760}
 .record-type input:focus-visible+span{outline:2px solid #4165cf;outline-offset:2px}
 .record-pane{border:0;padding:0;margin:11px 0 0;min-width:0}
-.record-pane[hidden],.record-options[hidden],[data-record-task-dirs][hidden]{display:none}
+.record-detail-mode[hidden],.record-pane[hidden],.record-options[hidden],[data-record-task-dirs][hidden]{display:none}
 .record-label{font-size:13px;font-weight:690;margin-bottom:4px}
 .record-label .muted{margin-left:4px;font-size:11px;font-weight:450}
 .record-options{max-height:min(190px,32dvh);overflow:auto;overscroll-behavior:contain;border:1px solid #d5e0ef;border-top:0;border-radius:0 0 9px 9px;background:#fcfdff;padding:3px}
@@ -2252,4 +2336,84 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 [data-sync-login] label,[data-sync-recovery] label{display:block;margin:7px 0}
 [data-sync-login] input,[data-sync-recovery] input{display:block;width:100%;margin-top:4px}
 [data-sync-panel] .btn{margin-right:5px}
-</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs" type="module"></script></body></html>
+.task-trash{color:#536780}.task-trash:hover,.task-trash:focus-visible{color:#a6232b!important;background:#ffeaeb!important;border-color:#efb9bd!important}.task-delete-confirm{background:#a6232b!important}
+[data-inline-meeting-fields],[data-record-pane="meeting"]{border:0;padding:0;min-width:0}[data-inline-meeting-fields]:disabled{display:none}.record-directions .direction-choice{display:inline-flex;gap:6px;align-items:center}
+</style><script src="./calendar.js" defer></script>
+<style>
+/* Direction accents and semantic navigation icons */
+.nav .nav-icon-wrap{display:inline-grid;place-items:center;vertical-align:middle;line-height:1}
+.nav .nav-icon{display:block;width:20px;height:20px}
+.side .mark .nav-icon{width:24px;height:24px;display:block}
+@media(max-width:590px){.shell .side .nav-icon-wrap{display:grid;place-items:center;margin:auto}.shell .side .nav-icon{width:21px;height:21px}.shell .side .nav-title{font-size:clamp(7.5px,2.1vw,10px)}}
+.dir-assigned{--dir-secondary:var(--dir-main)}
+.dir-assigned.tile,.dir-assigned.tile.task-tile,.sheet.dir-assigned{border-top:3px solid var(--dir-main)}
+.dir-assigned.tile[data-multi-direction],.sheet.dir-assigned[data-multi-direction]{border-top:0;box-shadow:inset 0 3px 0 var(--dir-main),var(--shadow)}
+.dir-assigned.tile,.sheet.dir-assigned,.task-head.dir-assigned{background:linear-gradient(140deg,color-mix(in srgb,var(--dir-main) 12%,#fff),#f7faff 79%)}
+.dir-assigned.tile.task-tile{background:linear-gradient(152deg,color-mix(in srgb,var(--dir-main) 13%,#fff),#f7faff 81%)}
+.dir-assigned.tile .project-meter .meter-track>span,.sheet.dir-assigned .project-meter .meter-track>span{background:var(--dir-main)}
+.dir-assigned.row,.dir-assigned.task-head{border-inline-start:3px solid var(--dir-main);padding-inline-start:9px}
+.dir-assigned.row{background:color-mix(in srgb,var(--dir-main) 6%,transparent)}
+.dir-assigned.sheet[data-multi-direction] .sheet-head h1::after,.dir-assigned.task-head[data-multi-direction] h2::after,
+.dir-assigned.tile[data-multi-direction] b::after,.dir-assigned.row[data-multi-direction] .open strong::after{
+ content:"";display:inline-block;width:12px;height:5px;margin-inline-start:5px;vertical-align:middle;border-radius:4px;
+ background:var(--dir-stripes,var(--dir-secondary));
+}
+.quick-choice.dir-inline::before{display:none}.quick-choice.dir-inline .quick-glyph{background:color-mix(in srgb,var(--dir-main) 37%,#fff);border-inline-start:3px solid var(--dir-main)}
+.dir-inline::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-inline-end:6px;vertical-align:1px;background:var(--dir-stripes,var(--dir-main));border:1px solid #172b4433}
+</style>
+<script>
+(()=>{
+ const byDirection=new Map(dirs.map(([id,n,color])=>[id,{n,color}]));
+ function paint(node,ids,kind){
+  const colors=[...new Set(ids||[])].map(id=>byDirection.get(id)).filter(Boolean);
+  const names=colors.map(x=>x.n).join(' · ');
+  const primary=colors[0]?.color||'#9daabb';
+  if(node.dataset.dirKey===names&&node.classList.contains('dir-assigned'))return;
+  node.dataset.dirKey=names;node.classList.add('dir-assigned');
+  node.classList.toggle('dir-inline',kind==='inline');
+  node.style.setProperty('--dir-main',primary);
+  node.style.setProperty('--dir-secondary',colors[1]?.color||primary);
+  node.toggleAttribute('data-multi-direction',colors.length>1);
+  if(colors.length>1)node.style.setProperty('--dir-stripes','linear-gradient(to right,'+colors.map((c,i)=>c.color+' '+i*100/colors.length+'% '+(i+1)*100/colors.length+'%').join(',')+')');
+  else node.style.removeProperty('--dir-stripes');
+  if(!node.hasAttribute('title')||node.hasAttribute('data-dir-title')){
+   node.title=names?'Направление: '+names:'Без направления';
+   node.setAttribute('data-dir-title','');
+  }
+ }
+ const mark=document.querySelector('.side .mark');
+ if(mark)mark.innerHTML=sidebarIcon('week');
+ const recordQuery='[data-a="task"],[data-a="col"],[data-record-kind]';
+ function refresh(root){
+  if(!root?.isConnected)return;
+  const tasks=new Map(S.tasks.map(x=>[x.id,x]));
+  const projects=new Map(S.cols.map(x=>[x.id,x]));
+  const projectDirs=c=>area&&page==='work'&&c?.dirs?.includes(area)?[area,...c.dirs]:c?.dirs||[];
+  const taskDirs=t=>[...(t?.dirs||[]),...(projects.get(t?.col)?.dirs||[])];
+  if(root.id==='md'){
+   const header=root.querySelector('.task-head'), task=tasks.get(modal.dataset.taskId);
+   if(header&&task)paint(header,taskDirs(task),'head');
+  }
+  if(root.id==='view'){
+   const sheet=root.querySelector(':scope > .sheet');
+   const c=page==='work'&&projects.get(colId);
+   if(sheet&&c)paint(sheet,projectDirs(c),'sheet');
+  }
+  for(const b of root.querySelectorAll(recordQuery)){
+   if(b.closest('.calendar-month,.calendar-year')||b.matches('[data-calendar-event]'))continue;
+   const kind=b.dataset.recordKind||b.dataset.a, key=b.dataset.recordId||b.dataset.id;
+   const task=kind==='task'?tasks.get(key):null;
+   const project=['col','project'].includes(kind)?projects.get(key):null;
+   if(!task&&!project)continue;
+   if(b.matches('[data-a="task"]:not(.tile):not(.open)')&&['Отмена','Назад'].includes(b.textContent.trim()))continue;
+   const row=b.matches('.open')&&b.closest('.row'), node=row||b;
+   paint(node,task?taskDirs(task):projectDirs(project),row?'row':b.matches('.tile')?'tile':'inline');
+  }
+ }
+ for(const root of document.querySelectorAll('#view,#md,.quick-pop')){
+  const observer=new MutationObserver(()=>refresh(root));
+  observer.observe(root,{childList:true,subtree:true});
+  refresh(root);
+ }
+})();
+</script><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs" type="module"></script></body></html>
