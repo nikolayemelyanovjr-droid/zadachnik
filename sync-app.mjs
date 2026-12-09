@@ -1,0 +1,343 @@
+import {getSyncPlan,same} from './sync-merge.mjs';
+import {projectUrl,publishableKey} from './sync-config.mjs';
+
+const ui=window.zadachnikSyncHooks;
+const accountKey='zadachnik-working-v1-linked-account';
+const storeName='zadachnik-sync-bookkeeping-v1';
+const dbName='meta';
+const table='zadachnik_records',bucket='zadachnik-files';
+const rowKey=r=>r.kind+':'+r.id;
+const workspaceKinds=['task','project','meeting','direction','milestone'];
+const kinds={task:'tasks',project:'cols',meeting:'events',milestone:'notes'};
+const safeID=id=>typeof id==='string'&&id.length>0&&id.length<=200;
+const validOwner=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/i.test(id);
+const attachID=id=>typeof id==='string'&&/^[a-z0-9_-]{1,200}$/i.test(id);
+const validRow=r=>r&&workspaceKinds.includes(r.kind)&&safeID(r.id)&&Number.isSafeInteger(r.revision)&&r.revision>=1&&
+ (r.deleted?r.payload===null:checkPayload(r));
+function checkPayload({kind,id,payload:p}){
+ if(!p||typeof p!=='object'||Array.isArray(p)||p.id!==id)return false;
+ if(p.media!=null&&(!Array.isArray(p.media)||p.media.some(m=>!m||(!m.url&&!attachID(m.id))||
+   (m.url&&(typeof m.url!=='string'||!/^https?:\/\//i.test(m.url))))))return false;
+ if(kind==='milestone')return typeof p.col==='string'&&typeof p.date==='string'&&typeof p.note==='string';
+ if(typeof p.title!=='string')return false;
+ if(kind==='task')return ['open','doing','moved','done','failed'].includes(p.status)&&Array.isArray(p.history)&&Array.isArray(p.dirs)&&
+  typeof p.progress==='number'&&Number.isFinite(p.progress)&&typeof p.closed==='string'&&typeof p.due==='string';
+ if(kind==='project')return Array.isArray(p.dirs)&&['project','process'].includes(p.kind);
+ if(kind==='meeting')return typeof p.date==='string'&&typeof p.time==='string';
+ return true;
+}
+const eq=same;
+const numericLimit=4*1024*1024;
+const encoder=new TextEncoder();
+
+function metaOpen(){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open(storeName,1);
+  req.onupgradeneeded=()=>req.result.createObjectStore(dbName);
+  req.onsuccess=()=>resolve(req.result);
+  req.onerror=()=>reject(req.error);
+ });
+}
+let metaDb;
+async function meta(mode,action){
+ const db=await(metaDb??=metaOpen().catch(e=>{metaDb=null;throw e}));
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(dbName,mode); const req=action(tx.objectStore(dbName));
+  tx.oncomplete=()=>resolve(req.result);tx.onerror=tx.onabort=()=>reject(tx.error||req.error);
+ });
+}
+function accountBinding(){
+ try{return localStorage.getItem(accountKey)||''}catch{return ''}
+}
+function saveBinding(id){try{localStorage.setItem(accountKey,id);return true}catch{return false}}
+function hashNote(s){
+ let h=0xcbf29ce484222325n;
+ for(const c of s){h=BigInt.asUintN(64,(h^BigInt(c.codePointAt(0)))*0x100000001b3n)}
+ return h.toString(16);
+}
+export function localRows(state){
+ const rows=[];
+ for(const [kind,name] of Object.entries(kinds)){
+  const times=new Map();
+  for(const payload of state[name]||[]){
+   let id=payload.id;
+   if(kind==='milestone'&&!id){
+    const value=JSON.stringify([payload.col,payload.date,payload.note]);
+    const n=(times.get(value)||0)+1;times.set(value,n);
+    id='legacy-'+hashNote(value)+'-'+n;
+   }
+   if(!safeID(id))throw Error('Есть запись без подходящего идентификатора. Синхронизация остановлена; локальные данные не менялись.');
+   rows.push({kind,id,payload:{...payload,id}});
+  }
+ }
+ for(const [id,payload] of Object.entries(state.directionInfo||{})){
+  if(safeID(id))rows.push({kind:'direction',id,payload:{...payload,id}});
+ }
+ return rows.sort((a,b)=>rowKey(a)<rowKey(b)?-1:rowKey(a)>rowKey(b)?1:0);
+}
+export function applyRows(state,rows){
+ const next={...state,tasks:[],cols:[],events:[],notes:[],directionInfo:{}};
+ for(const row of rows){
+  if(row.kind==='direction'){
+   if(['uni','pstbi','schools','olymp'].includes(row.id))next.directionInfo[row.id]=row.payload;
+  }else if(kinds[row.kind])next[kinds[row.kind]].push(row.payload);
+ }
+ return next;
+}
+export function batches(writes){
+ const results=[]; let current=[],bytes=2;
+ for(const row of writes){
+  const n=encoder.encode(JSON.stringify(row)).length+1;
+  if(n>510*1024)throw Error('Одна карточка слишком велика для синхронизации.');
+  if(current.length>=100||bytes+n>numericLimit){results.push(current);current=[];bytes=2}
+  current.push(row);bytes+=n;
+ }
+ if(current.length)results.push(current);
+ return results;
+}
+const fileEntries=rows=>new Map(rows.flatMap(r=>(Array.isArray(r.payload?.media)?r.payload.media:[]).filter(m=>m&&!m.url&&attachID(m.id)).map(m=>[m.id,m])));
+const text=document.querySelector('#sync-state');
+let client=null, session=null, owner='', channel=null, allowed=false, synced=false;
+let notice='Данные хранятся на устройстве.', timer=0, busy=false, again=false, failures=0, conflicts=[], choiceFor=new Map();
+let readOnly=false, recover=false, lastSync=0;
+function visibleDialog(){return ui.modal.querySelector('[data-sync-panel]')}
+function status(msg){notice=msg;if(text)text.textContent=msg;const bar=visibleDialog()?.querySelector('[data-sync-message]');if(bar)bar.textContent=msg}
+function queue(delay=160){
+ if(!owner)return;
+ if(busy){again=true;return}
+ clearTimeout(timer);
+ timer=setTimeout(()=>void run(),delay);
+}
+function uiError(error,where){
+ if(error?.code==='ZADACHNIK_VERSION_CONFLICT'||error?.code==='40001')return 'В другом устройстве появилась новая версия. Сверяю изменения…';
+ if(!navigator.onLine)return 'Нет сети. Изменения сохранены здесь и отправятся после подключения.';
+ if(/ZADACHNIK_ACCOUNT_NOT_ALLOWED|row-level security|permission denied/i.test(error?.message||''))return 'Этот аккаунт не допущен к хранилищу задачника.';
+ if(where==='signin'){
+  if(error?.code==='email_not_confirmed')return 'Подтвердите адрес по письму и войдите снова.';
+  if(/email rate limit|rate limit/i.test(error?.message||''))return 'Сервис временно ограничил отправку писем. Попробуйте позже.';
+  return 'Не удалось войти. Проверьте адрес и пароль или подтвердите адрес по письму.';
+ }
+ if(error instanceof Error&&/^(Облачные записи|Не найден файл|Одна карточка|Есть запись|Локальная копия)/.test(error.message))return error.message;
+ return 'Не удалось синхронизировать. Локальные данные сохранены; попробую ещё раз при восстановлении связи.';
+}
+function readLocal(){return localRows(ui.current())}
+async function cloudRecords(){
+ const out=[];
+ for(let i=0;;i+=400){
+  const {data,error}=await client.from(table).select('kind,id,revision,deleted,payload').eq('owner_id',owner).order('kind').order('id').range(i,i+399);
+  if(error)throw error;
+  if(!Array.isArray(data)||data.some(r=>!validRow(r)))throw Error('Облачные записи не прошли проверку. Локальные данные не менялись.');
+  out.push(...data);if(data.length<400)break;
+  if(out.length>=20000)throw Error('Облачные записи превышают лимит этой версии. Локальные данные не менялись.');
+ }
+ return out;
+}
+async function uploadBeforeCommit(changes,remote){
+ const old=fileEntries(remote), pending=fileEntries(changes.filter(x=>!x.deleted));
+ for(const [id,item] of pending){
+  if(old.has(id))continue;
+  const file=await ui.getFile(id);
+  if(!(file instanceof Blob))throw Error('Не найден файл «'+item.name+'». Эта карточка пока не отправлена.');
+  const {error}=await client.storage.from(bucket).upload(owner+'/'+id,file,{contentType:file.type||'application/octet-stream',upsert:false});
+  if(error&&!(/duplicate|already exists/i.test(error.message||'')||String(error.status||error.statusCode)==='409'))throw error;
+ }
+}
+async function pullFiles(rows){
+ const items=[...fileEntries(rows).values()];
+ for(let i=0;i<items.length;i+=3)await Promise.all(items.slice(i,i+3).map(async item=>{
+  if(await ui.getFile(item.id) instanceof Blob)return;
+  const {data,error}=await client.storage.from(bucket).download(owner+'/'+item.id);
+  if(error)throw error;
+  if(!(data instanceof Blob))throw Error('Не найден файл «'+item.name+'» в облаке.');
+  await ui.putFile(item.id,data);
+ }));
+}
+async function selectRemoteVersions(local,remote){
+ if(!choiceFor.size)return local;
+ const values=new Map(local.map(r=>[rowKey(r),r])), online=new Map(remote.map(r=>[rowKey(r),r]));
+ for(const [key,choice] of choiceFor)if(choice==='remote'){
+  const r=online.get(key);
+  if(r&&!r.deleted)values.set(key,{kind:r.kind,id:r.id,payload:r.payload});else values.delete(key);
+ }
+ return [...values.values()];
+}
+async function run(){
+ if(!owner||!client)return;
+ if(busy){again=true;return}
+ if(!navigator.onLine){status('Нет сети. Изменения сохранены здесь и отправятся после подключения.');return}
+ busy=true;again=false;
+ const runAs=owner;
+ try{
+  const base=(await meta('readonly',s=>s.get(runAs)))||[];
+  const remote=await cloudRecords();
+  if(runAs!==owner)return;
+  const local=readLocal();
+  let nextLocal=local, mergeBase=base;
+  if(choiceFor.size){
+   nextLocal=await selectRemoteVersions(local,remote);
+   const mapped=new Map(base.map(r=>[rowKey(r),r]));
+   for(const r of remote)if(choiceFor.has(rowKey(r)))mapped.set(rowKey(r),r);
+   mergeBase=[...mapped.values()];
+  }
+  const plan=getSyncPlan({local:nextLocal,remote,base:mergeBase});
+  if(plan.conflicts.length){
+   // Never silently replace a concurrent edit. Both variants remain available.
+   conflicts=plan.conflicts;
+   status('Одна и та же запись изменена на двух устройствах. Выберите версию в разделе синхронизации.');
+   if(visibleDialog())openSyncDialog();
+   return;
+  }
+  const needed=plan.clean.map(({kind,id,payload})=>({kind,id,payload})).sort((a,b)=>rowKey(a)<rowKey(b)?-1:rowKey(a)>rowKey(b)?1:0);
+  const changesHere=!eq(local,needed);
+  // Do not re-render or replace records underneath an open edit form.
+  if(changesHere&&ui.editing()&&!visibleDialog()){
+   status('Есть обновления с другого устройства. Они появятся после закрытия карточки.');
+   return;
+  }
+  const ack=[];
+  for(const changes of batches(plan.writes)){
+   await uploadBeforeCommit(changes,remote);
+   if(runAs!==owner)return;
+   const {data,error}=await client.rpc('zadachnik_commit',{changes});
+   if(error)throw error;
+   if(!Array.isArray(data)||data.some(r=>!validRow(r)))throw Error('Облачные записи не прошли проверку.');
+   ack.push(...data);
+  }
+  // Save just the revisions we definitely wrote if a new edit overtook this cycle.
+  if(!eq(readLocal(),local)||runAs!==owner){
+   const known=new Map(base.map(r=>[rowKey(r),r]));
+   for(const r of ack)known.set(rowKey(r),r);
+   await meta('readwrite',s=>s.put([...known.values()],runAs));again=true;return;
+  }
+  if(changesHere)await pullFiles(needed);
+  if(!eq(readLocal(),local)||runAs!==owner){
+   const known=new Map(base.map(r=>[rowKey(r),r]));for(const r of ack)known.set(rowKey(r),r);
+   await meta('readwrite',s=>s.put([...known.values()],runAs));again=true;return;
+  }
+  if(changesHere&&!ui.apply(applyRows(ui.current(),needed)))throw Error('Локальная копия не сохранилась. Освободите место в браузере.');
+  const all=new Map(remote.map(r=>[rowKey(r),r]));for(const r of ack)all.set(rowKey(r),r);
+  await meta('readwrite',s=>s.put([...all.values()],runAs));
+  choiceFor.clear();conflicts=[];failures=0;synced=true;lastSync=Date.now();
+  status('Синхронизировано · '+new Date(lastSync).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}));
+ }catch(e){
+  failures++;status(uiError(e));
+  if(failures<=3||e?.code==='40001')again=true;
+ }finally{
+  busy=false;
+  if(again&&owner)queue(Math.min(18000,Math.max(180,failures*1100)));
+ }
+}
+async function connectAccount(){
+ if(!session?.user||!allowed||!validOwner(session.user.id))return;
+ const binding=accountBinding();
+ if(binding&&binding!==session.user.id){status('В этом браузере уже есть другой рабочий аккаунт. Используйте отдельный профиль браузера.');return}
+ if(!saveBinding(session.user.id)){status('Браузер не разрешил сохранять настройки. Синхронизация пока не включена.');return}
+ const changed=owner!==session.user.id;owner=session.user.id;
+ if(changed){
+  if(channel)await client.removeChannel(channel);
+  channel=client.channel('zadachnik:'+owner).on('postgres_changes',{event:'*',schema:'public',table,filter:'owner_id=eq.'+owner},()=>queue(80))
+   .subscribe(state=>{if(state==='SUBSCRIBED')queue(80)});
+ }
+ queue(30);
+ if(visibleDialog())openSyncDialog();
+}
+async function onSession(next,event){
+ if(!next?.user){
+  session=null;allowed=false;owner='';synced=false;conflicts=[];choiceFor.clear();
+  if(channel&&client){const previous=channel;channel=null;await client.removeChannel(previous)}
+  if(event==='SIGNED_OUT')status('Вышли из аккаунта. Данные остались на этом устройстве.');
+  return;
+ }
+ session=next;
+ if(event==='PASSWORD_RECOVERY'){recover=true;openSyncDialog();return}
+ if(owner&&owner!==next.user.id){owner='';synced=false}
+ try{
+  const {data,error}=await client.from('zadachnik_access').select('email').limit(1);
+  if(error)throw error;
+  allowed=!!data?.length;
+  if(!allowed){status('Эта почта не допущена к облаку «Задачника».');return}
+  if(accountBinding()===next.user.id&&ui.canWrite()){await connectAccount();return}
+  status('Вход выполнен. Чтобы начать обмен данными, нажмите «Подключить синхронизацию».');
+ }catch(e){if(!navigator.onLine)status('Нет сети. Локальная работа доступна.');else status(uiError(e))}
+}
+function escape(s){return String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[x])}
+const uiButton=(id,label,primary=false)=>'<button type="button" class="'+(primary?'primary':'btn')+'" data-sync-action="'+id+'">'+label+'</button>';
+function conflictText(r){return escape((r.local||r.remote)?.title||(r.local||r.remote)?.note||'Запись')}
+function openSyncDialog(){
+ const detail=recover?'<form data-sync-recovery><label>Новый пароль<input type="password" name="password" required minlength="10" autocomplete="new-password"></label><button class="primary" type="submit">Сохранить пароль</button></form>':
+ (session?'<p>Аккаунт: <strong>'+escape(session.user.email||'')+'</strong></p>'+
+ (allowed&&!owner?'<p>Первая загрузка объединяет записи с этого устройства и из облака. Если одна запись отличается, приложение попросит выбрать версию.</p>'+uiButton('enable','Подключить синхронизацию',true):'')+
+ (owner?uiButton('retry','Синхронизировать сейчас'):'')+uiButton('logout','Выйти из аккаунта')+
+ (conflicts.length?'<div class="note warn"><strong>Одновременно изменённые записи</strong><ul>'+conflicts.slice(0,8).map(r=>'<li>'+conflictText(r)+'</li>').join('')+'</ul>'+
+ '<p>Загрузите обе версии, если хотите сравнить их. Выбор касается только перечисленных записей.</p>'+
+ '<div class="sync-actions">'+uiButton('conflict-backup','Скачать обе версии')+uiButton('prefer-local','Оставить версии этого устройства')+uiButton('prefer-remote','Оставить версии из облака')+'</div></div>':''):
+ '<form data-sync-login><label>Почта<input type="email" name="email" required autocomplete="username"></label>'+
+ '<label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>'+
+ '<div class="sync-actions"><button class="primary" type="submit">Войти</button>'+uiButton('signup','Создать аккаунт')+'</div>'+
+ '<p class="muted">Если аккаунта ещё нет, укажите почту и придумайте пароль от 10 символов. Подтвердите адрес по письму и войдите на обоих устройствах.</p></form>');
+ ui.show('Синхронизация','Личный «Задачник»','<section data-sync-panel>'+detail+'<p class="note" role="status" data-sync-message>'+escape(notice)+'</p>'+
+ '<p class="muted">Задачи, встречи и файлы синхронизируются между подключёнными устройствами. Закрытое приложение получает обновления при открытии; с открытым приложением изменения приходят автоматически.</p></section>');
+}
+let authBusy=false;
+async function submitAuth(form,signup){
+ if(authBusy||!client)return;
+ const fm=new FormData(form),email=String(fm.get('email')||'').trim(),password=String(fm.get('password')||'');
+ if(!form.reportValidity()||!email||!password)return;
+ if(signup&&password.length<10){status('Для нового аккаунта нужно не менее 10 символов.');return}
+ authBusy=true;status(signup?'Создаю аккаунт…':'Вхожу…');
+ try{
+  const result=signup?await client.auth.signUp({email,password,options:{emailRedirectTo:new URL('./',location.href).href}}):await client.auth.signInWithPassword({email,password});
+  if(result.error)throw result.error;
+  if(result.data.session){await onSession(result.data.session,'LOGIN');if(visibleDialog())openSyncDialog()}
+  else status('Проверьте письмо для подтверждения адреса. Затем вернитесь в «Задачник» и войдите.');
+ }catch(e){status(uiError(e,'signin'))}
+ finally{authBusy=false}
+}
+function exportConflicts(){
+ const blob=new Blob([JSON.stringify({localAndCloud:conflicts},null,2)],{type:'application/json'});
+ const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download='Задачник_конфликт_версий.json';
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+document.addEventListener('click',async e=>{
+ const button=e.target.closest('[data-sync-action]');
+ if(!button)return;
+ const action=button.dataset.syncAction;
+ if(action==='open'){openSyncDialog();return}
+ if(action==='enable'&&ui.canWrite()){await connectAccount();return}
+ if(action==='retry'){failures=0;queue(20);return}
+ if(action==='signup'){await submitAuth(button.closest('form'),true);return}
+ if(action==='logout'){const {error}=await client.auth.signOut({scope:'local'});if(error)status(uiError(error));else{await onSession(null,'SIGNED_OUT');openSyncDialog()}return}
+ if(action==='conflict-backup'){exportConflicts();return}
+ if(action==='prefer-local'||action==='prefer-remote'){
+  const mode=action.endsWith('local')?'local':'remote';
+  if(!confirm(mode==='local'?'Оставить версии с этого устройства для конфликтующих записей?':'Заменить конфликтующие записи на версии из облака?'))return;
+  choiceFor=new Map(conflicts.map(r=>[rowKey(r),mode])); queue(20);
+ }
+});
+document.addEventListener('submit',async e=>{
+ if(e.target.matches('[data-sync-login]')){e.preventDefault();await submitAuth(e.target,false)}
+ if(e.target.matches('[data-sync-recovery]')){
+  e.preventDefault();const password=String(new FormData(e.target).get('password')||'');
+  const {error}=await client.auth.updateUser({password});
+  if(error)status('Не удалось изменить пароль.');else{recover=false;await onSession(session,'RECOVERY_DONE');openSyncDialog()}
+ }
+});
+if(ui){
+ window.zadachnikFetchCloudFile=async id=>{
+  if(!owner||!client||!attachID(id))return null;
+  const {data,error}=await client.storage.from(bucket).download(owner+'/'+id);
+  if(error||!(data instanceof Blob))return null;
+  await ui.putFile(id,data);return data;
+ };
+ document.addEventListener('zadachnik-local-saved',()=>queue());
+ document.addEventListener('zadachnik-workspace-ready',()=>{if(session&&allowed&&accountBinding()===session.user.id)void connectAccount()});
+ document.querySelector('#modal').addEventListener('close',()=>queue(50));
+ addEventListener('online',()=>{if(owner)queue(20);else if(session)void onSession(session,'ONLINE')});
+ addEventListener('offline',()=>{if(owner)status('Нет сети. Изменения сохранены здесь и отправятся после подключения.')});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(owner)queue(40);else if(session)void onSession(session,'VISIBLE')}});
+ setInterval(()=>{if(!document.hidden&&owner)queue(30)},15000);
+ if(window.supabase?.createClient){
+  client=window.supabase.createClient(projectUrl,publishableKey,{auth:{storageKey:'zadachnik-supabase-session-v1',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+  client.auth.onAuthStateChange((event,next)=>{setTimeout(()=>void onSession(next,event),0)});
+ }else status('Не удалось загрузить модуль синхронизации. Локальная работа доступна.');
+}

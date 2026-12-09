@@ -12,7 +12,7 @@ dialog{max-width:700px;width:calc(100% - 20px);max-height:91dvh;overflow:auto;bo
 <body><section id="workspace-lock" class="lock-screen" aria-live="polite"><h1>Задачник</h1><p id="lock-message">Открываю рабочий планер…</p><button id="lock-reload" type="button" class="btn" hidden>Обновить вкладку</button></section><div class="shell" inert hidden><aside class="side"><div><div class="brand"><div class="mark" aria-hidden="true">▥</div><div><strong>Задачник</strong><small>РАБОЧИЙ ПЛАНЕР</small></div><button type="button" class="side-toggle menu-toggle" data-a="rail" aria-label="Свернуть меню" title="Боковое меню" aria-controls="nav"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.4"></rect><path d="M9 5v14"></path></svg></button></div><nav id="nav" aria-label="Разделы"></nav></div><div class="side-bottom"><div class="side-foot">Личный рабочий планер</div><div class="bell-wrap" id="bell-wrap"><button type="button" class="btn bell-button" id="bell-button" data-a="alerts" aria-label="Уведомления" title="Уведомления"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 6-2 6-2 8h16c0-2-2-2-2-8M10 19a2 2 0 0 0 4 0"></path></svg><span class="bell-badge" id="bell-badge" aria-hidden="true" hidden></span><span class="bell-nav-label">Уведомления</span></button><div class="bell-preview" id="bell-preview" aria-label="Непрочитанные уведомления"></div></div>
 </div></aside><main class="main"><header class="apphead">
 <div class="top"><div class="pathbar pathbar-inline" id="pathbar"></div><form id="searchbar" role="search"><label><span class="sr">Поиск по задачам, проектам и направлениям</span><input id="query" type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="quick-options" placeholder="Поиск по планеру" maxlength="160" autocomplete="off"></label><button class="btn search-go" type="submit" aria-label="Найти"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"></circle><path d="m15 15 5 5"></path></svg></button><div class="quick-pop" id="quick-pop" hidden><div id="quick-options" role="listbox" aria-label="Совпадения в планере"></div><div class="quick-empty" id="quick-empty" hidden>Совпадений нет</div></div><div class="sr" id="quick-status" role="status" aria-live="polite"></div></form>
-<button type="button" class="primary new-quick" data-a="new" aria-label="Добавить задачу или проект" title="Добавить задачу или проект">+</button></div><div class="mode-mount" id="mode-mount" hidden></div></header><div id="view"></div><footer class="foot"><span id="persist"></span> <button type="button" class="btn backup-button" data-a="backup">Данные и резервная копия</button> <button type="button" class="btn backup-button" data-install-app>Установить приложение</button></footer></main></div>
+<button type="button" class="primary new-quick" data-a="new" aria-label="Добавить задачу или проект" title="Добавить задачу или проект">+</button></div><div class="mode-mount" id="mode-mount" hidden></div></header><div id="view"></div><footer class="foot"><span id="persist"></span> <button type="button" class="btn backup-button" data-a="backup">Данные и резервная копия</button> <button type="button" class="btn backup-button" data-install-app>Установить приложение</button> <button type="button" class="btn backup-button" data-sync-action="open">Синхронизация</button><span id="sync-state" class="sync-state" role="status">Данные хранятся на устройстве.</span></footer></main></div>
 <dialog id="modal" aria-labelledby="modal-title"><div class="modal-content" id="md"></div></dialog><div class="status" id="status" role="status"></div>
 <script>
 'use strict';
@@ -48,7 +48,7 @@ const directions=t=>[...new Set([...(t.dirs||[]),...(C(t.col)?.dirs||[])])];
 const active=t=>!['done','failed'].includes(t.status), evTitle=t=>E(t.event)?.title;
 const kind=c=>c.kind==='process'?'Постоянный процесс':'Проект';
 const log=(t,type,more={})=>t.history.push({type,date:now,...more});
-const save=()=>replaceLocalState(S);
+const save=()=>{const result=replaceLocalState(S);if(result)document.dispatchEvent(new Event('zadachnik-local-saved'));return result};
 const say=s=>{q('#status').textContent=s;clearTimeout(feedback);feedback=setTimeout(()=>q('#status').textContent='',2900)};
 const badge=(s,c='')=>s?'<span class="badge '+c+'">'+h(s)+'</span>':'';
 const btn=(a,t,id='',cls='btn')=>'<button type="button" class="'+cls+'" data-a="'+a+'" data-id="'+h(id)+'">'+h(t)+'</button>';
@@ -783,7 +783,7 @@ document.addEventListener('submit',async ev=>{
  }
  if(k==='result'||k==='close-col'){
  if(k==='close-col')c.closed=now;
- (S.notes??=[]).push({col:c.id,date:now,note:s('note')});finish();modal.close();say('Результат добавлен в отчёт');return;
+ (S.notes??=[]).push({id:uid(),col:c.id,date:now,note:s('note')});finish();modal.close();say('Результат добавлен в отчёт');return;
  }
  if(k==='event'){
  const old=E(id);const item={id:id||uid(),title:s('title'),date:s('date'),time:s('time'),col:s('col'),note:s('note'),moved:!!(old?.moved||(old&&(old.date!==s('date')||old.time!==s('time'))))};
@@ -1139,7 +1139,7 @@ document.addEventListener('click',async ev=>{
  if(k==='media-get'||k==='media-remove'){
  const [kind,owner]=id.split(':'), x=itemFor(kind,owner), m=mList(x||{}).find(y=>y.id===extra);if(!x||!m)return;
  if(k==='media-get'){
-  try{const blob=await dbAction('readonly',os=>os.get(m.id));if(!blob)return say('Файл недоступен в этом браузере.');
+  try{const blob=(await dbAction('readonly',os=>os.get(m.id)))||(await window.zadachnikFetchCloudFile?.(m.id));if(!blob)return say('Файл недоступен в этом браузере.');
   const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download=m.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
   }catch{say('Не удалось получить файл из браузера.')}
  }else{
@@ -1663,7 +1663,7 @@ function asBase64(blob){
 function backupDialog(){
  importedBackup=null;
  show('Данные и резервная копия','Хранятся в этом браузере',
- '<p>Задачи, встречи и вложения не отправляются на GitHub. Чтобы перенести их в другой браузер или на другой компьютер, скачайте копию и откройте её там. Синхронизации между устройствами пока нет.</p>'+
+ '<p>Задачи, встречи и вложения хранятся в браузере. При включённой синхронизации копия хранится также в закрытом облаке, не на GitHub. Резервную копию можно перенести в другой браузер вручную.</p>'+
  '<p class="note">Копия содержит ваши данные и файлы без шифрования. Храните её в закрытом месте.</p>'+
  actions(btn('backup-download','Скачать резервную копию','','primary'))+
  '<label class="backup-pick-label">Открыть файл копии<input type="file" id="backup-read" accept=".json,application/json"></label>'+
@@ -1679,7 +1679,7 @@ async function downloadBackup(){
   const total=[...refs.values()].reduce((n,m)=>n+(m.size||0),0);
   if(total>150*1048576)throw Error('Для одной копии доступно до 150 МБ вложений.');
   for(const [id,m] of refs){
-   const file=await dbAction('readonly',os=>os.get(id));
+   const file=(await dbAction('readonly',os=>os.get(id)))||(await window.zadachnikFetchCloudFile?.(id));
    if(!(file instanceof Blob))throw Error('Не удалось найти вложение: '+m.name+'. Копия не создана.');
    files.push({id,type:file.type,content:await asBase64(file)});
   }
@@ -1728,7 +1728,7 @@ function normalizeBackup(raw){
  const events=list(s.events).map(x=>{obj(x);return {...fields(x,['title','note','location','calendar','source','sourceKey','externalKey','uid','rrKey','sig'],6000),
   id:ident(x.id),col:ident(x.col),date:day(x.date),endDate:day(x.endDate),time:time(x.time),endTime:time(x.endTime),moved:!!x.moved,removed:!!x.removed}});
  for(const group of [tasks,cols,events])if(group.some(x=>!x.id||!x.title)||new Set(group.map(x=>x.id)).size!==group.length)throw Error('В копии есть записи без названия или с повторяющимися идентификаторами.');
- const notes=list(s.notes??[]).map(x=>{obj(x);return {col:ident(x.col),date:day(x.date),note:str(x.note)}});
+ const notes=list(s.notes??[]).map(x=>{obj(x);return {id:ident(x.id)||undefined,col:ident(x.col),date:day(x.date),note:str(x.note)}});
  const directionInfo=Object.fromEntries(dirs.flatMap(([id,title])=>{
   const x=s.directionInfo?.[id];return x?[[id,{id,title,desc:str(obj(x).desc),media:media(x.media)}]]:[];
  }));
@@ -1777,8 +1777,15 @@ function workspaceBlocked(message){
 function startWorkspace(){
  readLocalState();
  q('#workspace-lock').hidden=true;q('.shell').hidden=false;q('.shell').inert=false;
- render();tick();setInterval(()=>{if(!q('.shell').inert)tick()},5000);startCalendar();
+ render();tick();setInterval(()=>{if(!q('.shell').inert)tick()},5000);startCalendar();document.dispatchEvent(new Event('zadachnik-workspace-ready'));
 }
+window.zadachnikSyncHooks={
+ current:()=>S, canWrite:()=>!q('.shell').inert,
+ editing:()=>modal.open, modal:md, show,
+ apply:next=>{if(q('.shell').inert)return false;const ok=replaceLocalState(next);if(ok)render();return ok},
+ getFile:id=>dbAction('readonly',s=>s.get(id)),
+ putFile:(id,blob)=>dbAction('readwrite',s=>s.put(blob,id))
+};
 q('#lock-reload').addEventListener('click',()=>location.reload());
 if(navigator.locks?.request){
  navigator.locks.request(dataKey,{ifAvailable:true},async lock=>{
@@ -2230,4 +2237,9 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 .btn.pencil-btn:hover{color:#20477b;background:#e9f2ff}
 .backup-button{margin-left:7px;min-height:32px}.backup-pick-label{display:block;margin:12px 0}
 .backup-pick-label input{margin-top:5px;width:100%}
-</style><script src="./mobile.js" defer></script></body></html>
+</style><style>
+.sync-state{display:block;color:#435b77;margin:8px 0 0}.sync-actions{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}
+[data-sync-login] label,[data-sync-recovery] label{display:block;margin:7px 0}
+[data-sync-login] input,[data-sync-recovery] input{display:block;width:100%;margin-top:4px}
+[data-sync-panel] .btn{margin-right:5px}
+</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs" type="module"></script></body></html>
