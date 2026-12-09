@@ -17,3 +17,6 @@
 В новом репозитории разместите index.html, icon.svg, .nojekyll, ical-LICENSE.txt и ical.es5.cjs в корне ветки main. Затем в Settings → Pages установите «Deploy from a branch», выберите main и /(root), сохраните и дождитесь ссылки на опубликованную страницу. Инструкция GitHub: https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site
 
 Библиотека iCal.js распространяется на условиях MPL-2.0; исходный файл ical.es5.cjs и лицензия ical-LICENSE.txt.
+
+## Установка на телефон
+Android: откройте GitHub Pages в Chrome, нажмите «Установить приложение» внизу страницы или выберите установку в меню ⋮. iPhone: Safari → «Поделиться» → «На экран Домой». После первого открытия приложение и локальные записи доступны и без интернета. Установка не меняет место хранения существующих записей на сайте в том же браузере.
