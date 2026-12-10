@@ -874,6 +874,21 @@ document.addEventListener('click',async ev=>{
  case 'delete-event':confirmDeleteEvent(e);break;
  case 'event-rem-remove':if(e&&!e.removed){e.eventReminders=(e.eventReminders||[]).filter(r=>r.id!==b.dataset.extra);finish();openEventReminders(e);say('Напоминание удалено')}break;
  case 'exact-alerts':window.ZadachnikAndroid?.enableExactReminders?.();break;
+ case 'yandex-setup':{
+  b.disabled=true;
+  show('Яндекс Календарь','Двусторонний обмен','<p role="status">Открываю настройки подключения…</p>');
+  const loading=md.querySelector('[role="status"]');
+  let timer;
+  try{
+   const module=await Promise.race([import('./sync-app.mjs?v=2026-12-10-7'),
+    new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),6500)})]);
+   if(modal.open&&loading?.isConnected)await module.openYandexConnection();
+  }catch{
+   if(modal.open&&loading?.isConnected)show('Яндекс Календарь','Подключение',
+    '<p role="status">Не удалось загрузить настройки подключения. Обновите страницу через Ctrl+F5 и попробуйте снова. Задачи и встречи сохранятся.</p>');
+  }finally{clearTimeout(timer);b.disabled=false}
+  break;
+ }
  case 'new-event':editEvent();break;
  case 'edit-event':editEvent(e);break;
  case 'event-task':newTask(e.col,e.id,'before');break;
@@ -1755,7 +1770,7 @@ const mt=(v)=>String(v||'').trim();
 function calendarImportControls(){
  const imported=S.events.filter(e=>!e.removed&&!e.deletedByUser&&e.source).length;
  const status=syncText||(localKey?'Локальный помощник готов к загрузке.':'Можно загрузить .ics из Яндекс Календаря без входа.');
- return '<div class="panel cal-import"><button type="button" class="btn" data-sync-action="ya-open">Яндекс Календарь · подключение</button></div>'+'<details class="panel cal-import" id="calendar-options"'+(calendarImportOpen?' open':'')+'><summary><span>Импорт календаря</span>'+badge('Импортировано: '+imported)+'</summary>'+
+ return '<div class="panel cal-import"><button type="button" class="btn" data-a="yandex-setup">Яндекс Календарь · подключение</button></div>'+'<details class="panel cal-import" id="calendar-options"'+(calendarImportOpen?' open':'')+'><summary><span>Импорт календаря</span>'+badge('Импортировано: '+imported)+'</summary>'+
  '<p class="muted" id="calendar-status" role="status">'+h(status)+'</p>'+
  '<p class="muted">Укажи период для загрузки через CalDAV или раскрытия повторов из файла. Отдельные события в .ics импортируются целиком.</p>'+
  fields(label('С',input('sync-start',syncStart,'date','id="sync-start"'))+label('По включительно',input('sync-end',syncEnd,'date','id="sync-end"')))+
@@ -2663,4 +2678,4 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 .task-tile-check>i{display:grid;place-items:center;width:11px;height:11px;border:1px solid #7f97ad;border-radius:3px;margin-top:2px;color:#22674a;font-size:9px;font-weight:800;font-style:normal;line-height:1}
 .task-tile-check.is-done>i{background:#e5f4ec;border-color:#629a80}
 .task-tile-check.is-done>span{color:#4b6a61}
-</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs" type="module"></script></body></html>
+</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs?v=2026-12-10-7" type="module"></script></body></html>

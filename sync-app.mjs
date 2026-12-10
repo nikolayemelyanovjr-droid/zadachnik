@@ -368,6 +368,7 @@ function yaReport(report){
   return '<p><strong>'+yaNames[dir]+'</strong>: '+(x.error?yaMsg(x):'изменений: '+n+(attention?' · требуют проверки: '+attention:'')+(x.unsupported?' · пропущено: '+x.unsupported:''))+'</p>';
  }).join('');
 }
+export {yaOpen as openYandexConnection};
 async function yaOpen(){
  ui.show('Яндекс Календарь','Двусторонний обмен','<section data-ya-panel>'+yaText+'<div role="status" data-ya-status></div><div data-ya-settings></div></section>');
  const box=yaBox();
