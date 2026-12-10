@@ -239,11 +239,13 @@ async function connectAccount(){
    .subscribe(state=>{if(state==='SUBSCRIBED')queue(80)});
  }
  queue(30);
+ if(changed&&crmRoot())void crmMount(crmRoot());
  if(visibleDialog())openSyncDialog();
 }
 async function onSession(next,event){
  if(!next?.user){
   session=null;allowed=false;owner='';synced=false;conflicts=[];choiceFor.clear();
+  if(crmRoot())void crmMount(crmRoot());
   if(channel&&client){const previous=channel;channel=null;await client.removeChannel(previous)}
   if(event==='SIGNED_OUT')status('Вышли из аккаунта. Данные остались на этом устройстве.');
   return;
@@ -490,3 +492,172 @@ if(ui){
   client.auth.onAuthStateChange((event,next)=>{setTimeout(()=>void onSession(next,event),0)});
  }else status('Не удалось загрузить модуль синхронизации. Локальная работа доступна.');
 }
+
+const crmErrors={
+ forbidden:'Войдите в разрешённый аккаунт «Задачника» и подключите синхронизацию.',
+ credential:'Нужен новый входящий вебхук именно с портала b24.pstgu.ru.',
+ crm_access:'Битрикс24 не разрешил чтение. Проверьте вебхук и права его владельца.',
+ network:'Сервис не смог связаться с Битрикс24. Попробуйте позже.',
+ limited:'Битрикс24 ограничил частоту запросов. Попробуйте чуть позже.',
+ upstream:'Портал не вернул данные в ожидаемом формате. Проверьте доступ к CRM.',
+ scope:'Не удалось подтвердить, что записи относятся к выбранной воронке.',
+ missing:'Запись больше недоступна в этой воронке.',
+ too_large:'Карточка превышает допустимый размер. Откройте её в Битрикс24.',
+ connected:'Воронка уже подключена. Раздел нужно обновить.',
+ not_connected:'Воронка отключена. Подключите её снова.',
+ input:'Проверьте заполненные поля.',
+ internal:'Не удалось выполнить запрос. Повторите позже.'
+};
+const crmRoot=()=>document.querySelector('[data-crm-root]');
+async function crmCall(action,extra){
+ const who=owner;
+ if(!who||!client)return {error:'forbidden'};
+ try{
+  const {data}=await client.auth.getSession();
+  if(!data.session?.access_token||data.session.user.id!==who||who!==owner)return {error:'forbidden'};
+  const r=await fetch(projectUrl+'/functions/v1/zadachnik-crm', {
+   method:'POST',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(32000),
+   headers:{Authorization:'Bearer '+data.session.access_token,apikey:publishableKey,'Content-Type':'application/json'},
+   body:JSON.stringify(Object.assign({action},extra||{}))
+  });
+  const result=await r.json();
+  return who===owner?(r.ok?result:{error:result.error||'internal'}):{error:'forbidden'};
+ }catch{return {error:'internal'}}
+}
+const crmMsg=e=>crmErrors[e]||crmErrors.internal;
+const crmBtn=(action,label,primary=false)=>'<button type="button" class="'+(primary?'primary':'btn')+'" data-crm-action="'+action+'">'+label+'</button>';
+const crmLoading=(root,s)=>{root.innerHTML='<div class="panel" role="status">'+escape(s)+'</div>'};
+const crmStates=new WeakMap();
+function crmSetup(root){
+ root.innerHTML='<section class="panel crm-stack"><h2>Подключить воронку сделок</h2>'+
+ '<p class="muted">CRM только для просмотра. Рабочие записи запрашиваются напрямую из Битрикс24 и не сохраняются в задачах, резервных копиях или на устройстве. После подключения раздел доступен в вашем аккаунте «Задачника» на обоих устройствах.</p>'+
+ '<form class="crm-stack" data-crm-form="connect" autocomplete="off">'+
+ '<label>Новый входящий вебхук<input type="password" maxlength="240" required name="endpoint" autocomplete="new-password" spellcheck="false"></label>'+
+ '<p class="muted">Используйте отдельный вебхук с правами CRM от учётной записи, которой разрешён только просмотр нужной воронки. Не вставляйте старый ключ.</p>'+
+ '<label class="crm-check"><input type="checkbox" required name="confirm">Мне разрешено подключить рабочую CRM к «Задачнику» через его сервер.</label>'+
+ '<div data-crm-choices></div><div><button type="submit" class="primary">Показать воронки</button></div><div data-crm-notice role="status"></div></form></section>';
+}
+function crmDate(v){
+ const d=new Date(v);
+ return v&&Number.isFinite(d.getTime())?d.toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}):'';
+}
+function crmList(root,state){
+ const {data,stage,query,start}=state;
+ const options=data.stages.map(s=>'<option value="'+escape(s.id)+'"'+(stage===s.id?' selected':'')+'>'+escape(s.name)+'</option>').join('');
+ const names=new Map(data.stages.map(s=>[s.id,s.name]));
+ const caption=data.total===null?'Показано: '+data.items.length:'Найдено: '+data.total;
+ root.innerHTML='<section class="panel crm-stack"><div class="crm-top"><div><div class="eyebrow">Воронка сделок · только просмотр</div>'+
+ '<h2>'+escape(data.name)+'</h2></div>'+crmBtn('reload','Обновить')+'</div>'+
+ '<form class="crm-filter" data-crm-form="filter"><label>Поиск по названию<input name="query" type="search" maxlength="100" value="'+escape(query)+'"></label>'+
+ '<label>Стадия<select name="stage"><option value="">Все стадии</option>'+options+'</select></label><button class="btn" type="submit">Найти</button></form>'+
+ '<p class="muted">'+caption+' · обновлено в '+escape(crmDate(state.at))+' (МСК)</p><div data-crm-notice role="status"></div>'+
+ '<div class="crm-rows">'+(data.items.length?data.items.map(x=>'<button type="button" class="crm-row" data-crm-action="detail" data-crm-id="'+x.id+'">'+
+ '<strong>'+escape(x.title||'Без названия')+'</strong><span class="muted">'+escape(['#'+x.id,names.get(x.stageId)||x.stageId,crmDate(x.updatedTime||x.createdTime)].filter(Boolean).join(' · '))+'</span></button>').join(''):'<p>Записей нет.</p>')+'</div>'+
+ '<div class="crm-top">'+(start?crmBtn('previous','← Назад'):'<span></span>')+(data.next===null?'':crmBtn('next','Следующая →'))+'</div>'+
+ '<details><summary>Настройки подключения</summary><p class="muted">Отключение удалит ключ из «Задачника». Записи в Битрикс24 не изменятся.</p>'+
+ crmBtn('disconnect','Отключить CRM')+'</details></section>';
+}
+function crmDetail(root,state,d){
+ const value=v=>typeof v==='object'?JSON.stringify(v,null,2):String(v);
+ const link='https://b24.pstgu.ru/crm/deal/details/'+d.id+'/';
+ root.innerHTML='<section class="panel crm-stack">'+
+ '<div class="crm-top">'+crmBtn('back','← К списку')+'<a class="att-link" href="'+link+'" target="_blank" rel="noopener noreferrer">Открыть в Битрикс24 ↗</a></div>'+
+ '<div><div class="eyebrow">Карточка №'+d.id+'</div><h2>'+escape(d.title||'Без названия')+'</h2></div>'+
+ '<dl class="crm-fields">'+d.fields.map(f=>'<div><dt>'+escape(f.label)+'</dt><dd>'+escape(state.data.stages.find(s=>f.key==='stageId'&&s.id===f.value)?.name||value(f.value))+'</dd></div>').join('')+
+ '</dl><p class="muted">Здесь показаны заполненные поля карточки, доступные через API. История общения, связанные карточки и файлы открываются в Битрикс24.</p></section>';
+}
+async function crmRefresh(root,params,quiet=false){
+ const state=crmStates.get(root)||{};
+ if(!root.isConnected||state.busy)return;
+ state.busy=true;crmStates.set(root,state);
+ if(!quiet||!state.data)crmLoading(root,'Загружаю записи выбранной воронки…');
+ const d=await crmCall('list',params);
+ if(!root.isConnected||crmStates.get(root)!==state)return;
+ state.busy=false;
+ if(d.error){
+  if(d.error==='not_connected'){crmStates.delete(root);crmSetup(root);return}
+  if(d.error==='forbidden'){crmMount(root);return}
+  if(quiet&&state.data){const n=root.querySelector('[data-crm-notice]');if(n)n.textContent=crmMsg(d.error);return}
+  root.innerHTML='<div class="panel"><p role="status">'+escape(crmMsg(d.error))+'</p>'+crmBtn('reload','Повторить')+
+   '<details><summary>Настройки подключения</summary>'+crmBtn('disconnect','Отключить CRM')+'</details></div>';return;
+ }
+ Object.assign(state,params,{data:d,at:Date.now(),detail:false});crmList(root,state);
+}
+async function crmMount(root){
+ const marker={};crmStates.set(root,marker);
+ if(!owner){
+  root.innerHTML='<div class="panel"><p>'+crmErrors.forbidden+'</p>'+uiButton('open','Настройки синхронизации',true)+'</div>';return;
+ }
+ crmLoading(root,'Проверяю подключение CRM…');
+ const d=await crmCall('status');
+ if(!root.isConnected||crmStates.get(root)!==marker)return;
+ if(d.error){root.innerHTML='<div class="panel"><p role="status">'+escape(crmMsg(d.error))+'</p>'+crmBtn('mount','Повторить')+'</div>';return}
+ if(!d.connected){crmSetup(root);return}
+ await crmRefresh(root,{stage:'',query:'',start:0});
+}
+window.zadachnikCrmMount=crmMount;
+document.addEventListener('submit',async e=>{
+ const f=e.target, action=f.dataset.crmForm;
+ if(!action)return;
+ e.preventDefault();
+ const root=f.closest('[data-crm-root]'),fd=new FormData(f);
+ if(!root)return;
+ if(action==='filter'){await crmRefresh(root,{stage:String(fd.get('stage')||''),query:String(fd.get('query')||'').trim(),start:0});return}
+ const submit=f.querySelector('button[type="submit"]'), n=f.querySelector('[data-crm-notice]');
+ if(submit.disabled)return;
+ const endpoint=String(fd.get('endpoint')||'').trim(),select=f.querySelector('select');
+ submit.disabled=true;n.textContent=select?'Подключаю выбранную воронку…':'Проверяю доступ и загружаю названия воронок…';
+ const d=await crmCall(select?'connect':'discover',{endpoint,confirm:fd.has('confirm'),
+  ...(select?{category:select.value,name:select.selectedOptions[0]?.textContent}:{})});
+ if(!f.isConnected)return;
+ submit.disabled=false;
+ if(d.error){n.textContent=crmMsg(d.error);return}
+ if(d.connected){
+  f.reset();
+  const state={data:d,stage:'',query:'',start:0,at:Date.now()};crmStates.set(root,state);crmList(root,state);return;
+ }
+ if(!d.choices?.length){n.textContent='Вебхук не видит ни одной воронки сделок.';return}
+ const box=f.querySelector('[data-crm-choices]');
+ box.innerHTML='<label>Рабочая воронка<select required name="category"><option value="">Выберите одну воронку</option>'+
+  d.choices.map(x=>'<option value="'+x.id+'">'+escape(x.name)+'</option>').join('')+'</select></label>';
+ submit.textContent='Подключить эту воронку';n.textContent='Будут показаны записи только выбранной воронки.';
+});
+document.addEventListener('input',e=>{
+ const f=e.target.closest('[data-crm-form=connect]');
+ if(!f||e.target.name!=='endpoint')return;
+ f.querySelector('[data-crm-choices]').replaceChildren();f.querySelector('button[type="submit"]').textContent='Показать воронки';
+});
+document.addEventListener('click',async e=>{
+ const button=e.target.closest('[data-crm-action]');if(!button)return;
+ const root=button.closest('[data-crm-root]');if(!root)return;
+ const state=crmStates.get(root)||{},action=button.dataset.crmAction;
+ if(action==='mount'){crmMount(root);return}
+ if(state.busy)return;
+ if(action==='back'){state.detail=false;crmList(root,state);return}
+ if(action==='disconnect'){
+  if(!confirm('Отключить CRM и удалить сохранённый ключ? Данные в Битрикс24 не изменятся.'))return;
+  button.disabled=true;state.busy=true;
+  const d=await crmCall('disconnect',{confirm:true});
+  if(!root.isConnected||!button.isConnected)return;
+  state.busy=false;button.disabled=false;
+  if(d.error){root.insertAdjacentHTML('beforeend','<p role="status">'+escape(crmMsg(d.error))+'</p>');return}
+  crmStates.delete(root);crmSetup(root);return;
+ }
+ if(action==='detail'){
+  const n=root.querySelector('[data-crm-notice]');if(n)n.textContent='Открываю карточку…';
+  state.busy=true;const d=await crmCall('detail',{id:button.dataset.crmId});
+  if(!button.isConnected||crmStates.get(root)!==state)return;
+  state.busy=false;
+  if(d.error){if(n)n.textContent=crmMsg(d.error);return}
+  state.detail=true;crmDetail(root,state,d);return;
+ }
+ const start=action==='next'?state.data.next:action==='previous'?Math.max(0,state.start-50):state.start||0;
+ crmRefresh(root,{stage:state.stage||'',query:state.query||'',start});
+});
+setInterval(()=>{
+ const root=crmRoot(),state=crmStates.get(root);
+ if(!document.hidden&&state?.data&&!state.busy&&!state.detail&&!root.querySelector('details[open]')&&!root.contains(document.activeElement))
+  crmRefresh(root,{stage:state.stage,query:state.query,start:state.start},true);
+},120000);
+
+if(crmRoot())void crmMount(crmRoot());
