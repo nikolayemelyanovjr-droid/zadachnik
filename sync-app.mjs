@@ -541,25 +541,49 @@ function crmDate(v){
  const d=new Date(v);
  return v&&Number.isFinite(d.getTime())?d.toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}):'';
 }
-function crmList(root,state){
- const {data,stage,query,start}=state;
- const options=data.stages.map(s=>'<option value="'+escape(s.id)+'"'+(stage===s.id?' selected':'')+'>'+escape(s.name)+'</option>').join('');
+const crmLink=id=>/^\d{1,12}$/.test(String(id))?'https://b24.pstgu.ru/crm/deal/details/'+id+'/':'#';
+const crmCaption=state=>(state.data.total===null?'Показано: '+state.data.items.length:'Найдено: '+state.data.total)+
+ ' · обновлено в '+crmDate(state.at)+' (МСК)';
+const crmPager=({data,start})=>(start?crmBtn('previous','← Назад'):'<span></span>')+(data.next===null?'':crmBtn('next','Следующая →'));
+function crmRows(data){
  const names=new Map(data.stages.map(s=>[s.id,s.name]));
- const caption=data.total===null?'Показано: '+data.items.length:'Найдено: '+data.total;
+ return data.items.length?data.items.map(x=>{
+  const id=escape(x.id);
+  return '<article class="crm-row"><a class="crm-deal-link" data-crm-link="'+id+'" href="'+crmLink(x.id)+'" target="_blank" rel="noopener noreferrer">'+
+   '<strong>'+escape(x.title||'Без названия')+'</strong><span class="muted">'+escape(['#'+x.id,names.get(x.stageId)||x.stageId,crmDate(x.updatedTime||x.createdTime)].filter(Boolean).join(' · '))+'</span></a>'+
+   '<button type="button" class="btn crm-fields-button" data-crm-action="detail" data-crm-id="'+id+'" aria-label="Поля сделки №'+id+'">Поля</button></article>';
+ }).join(''):'<p>Записей нет.</p>';
+}
+function crmList(root,state){
+ const {data,stage,query}=state;
+ const options=data.stages.map(s=>'<option value="'+escape(s.id)+'"'+(stage===s.id?' selected':'')+'>'+escape(s.name)+'</option>').join('');
  root.innerHTML='<section class="panel crm-stack"><div class="crm-top"><div><div class="eyebrow">Воронка сделок · только просмотр</div>'+
  '<h2>'+escape(data.name)+'</h2></div>'+crmBtn('reload','Обновить')+'</div>'+
  '<form class="crm-filter" data-crm-form="filter"><label>Поиск по названию<input name="query" type="search" maxlength="100" value="'+escape(query)+'"></label>'+
  '<label>Стадия<select name="stage"><option value="">Все стадии</option>'+options+'</select></label><button class="btn" type="submit">Найти</button></form>'+
- '<p class="muted">'+caption+' · обновлено в '+escape(crmDate(state.at))+' (МСК)</p><div data-crm-notice role="status"></div>'+
- '<div class="crm-rows">'+(data.items.length?data.items.map(x=>'<button type="button" class="crm-row" data-crm-action="detail" data-crm-id="'+x.id+'">'+
- '<strong>'+escape(x.title||'Без названия')+'</strong><span class="muted">'+escape(['#'+x.id,names.get(x.stageId)||x.stageId,crmDate(x.updatedTime||x.createdTime)].filter(Boolean).join(' · '))+'</span></button>').join(''):'<p>Записей нет.</p>')+'</div>'+
- '<div class="crm-top">'+(start?crmBtn('previous','← Назад'):'<span></span>')+(data.next===null?'':crmBtn('next','Следующая →'))+'</div>'+
+ '<p class="muted" data-crm-caption>'+escape(crmCaption(state))+'</p><div data-crm-notice role="status"></div>'+
+ '<div class="crm-rows">'+crmRows(data)+'</div><div class="crm-top" data-crm-pager>'+crmPager(state)+'</div>'+
  '<details><summary>Настройки подключения</summary><p class="muted">Отключение удалит ключ из «Задачника». Записи в Битрикс24 не изменятся.</p>'+
  crmBtn('disconnect','Отключить CRM')+'</details></section>';
 }
+function crmPatchList(root,state,prev){
+ const rows=root.querySelector('.crm-rows'),pager=root.querySelector('[data-crm-pager]'),caption=root.querySelector('[data-crm-caption]');
+ if(!rows||!pager||!caption){crmList(root,state);return}
+ caption.textContent=crmCaption(state);
+ const notice=root.querySelector('[data-crm-notice]');
+ if(notice)notice.textContent='';
+ if(prev.next!==state.data.next)pager.innerHTML=crmPager(state);
+ if(JSON.stringify(prev.items)!==JSON.stringify(state.data.items)||JSON.stringify(prev.stages)!==JSON.stringify(state.data.stages)){
+  const active=document.activeElement, key=active?.dataset.crmLink||active?.dataset.crmId;
+  const attr=active?.dataset.crmLink?'data-crm-link':'data-crm-id';
+  const restore=rows.contains(active)&&/^\d{1,12}$/.test(key||'');
+  rows.innerHTML=crmRows(state.data);
+  if(restore)(rows.querySelector('['+attr+'="'+key+'"]')||root.querySelector('[data-crm-action=reload]'))?.focus({preventScroll:true});
+ }
+}
 function crmDetail(root,state,d){
  const value=v=>typeof v==='object'?JSON.stringify(v,null,2):String(v);
- const link='https://b24.pstgu.ru/crm/deal/details/'+d.id+'/';
+ const link=crmLink(d.id);
  root.innerHTML='<section class="panel crm-stack">'+
  '<div class="crm-top">'+crmBtn('back','← К списку')+'<a class="att-link" href="'+link+'" target="_blank" rel="noopener noreferrer">Открыть в Битрикс24 ↗</a></div>'+
  '<div><div class="eyebrow">Карточка №'+d.id+'</div><h2>'+escape(d.title||'Без названия')+'</h2></div>'+
@@ -569,7 +593,7 @@ function crmDetail(root,state,d){
 async function crmRefresh(root,params,quiet=false){
  const state=crmStates.get(root)||{};
  if(!root.isConnected||state.busy)return;
- state.busy=true;crmStates.set(root,state);
+ state.busy=true;state.attemptAt=Date.now();crmStates.set(root,state);
  if(!quiet||!state.data)crmLoading(root,'Загружаю записи выбранной воронки…');
  const d=await crmCall('list',params);
  if(!root.isConnected||crmStates.get(root)!==state)return;
@@ -581,7 +605,9 @@ async function crmRefresh(root,params,quiet=false){
   root.innerHTML='<div class="panel"><p role="status">'+escape(crmMsg(d.error))+'</p>'+crmBtn('reload','Повторить')+
    '<details><summary>Настройки подключения</summary>'+crmBtn('disconnect','Отключить CRM')+'</details></div>';return;
  }
- Object.assign(state,params,{data:d,at:Date.now(),detail:false});crmList(root,state);
+ const prev=state.data;
+ Object.assign(state,params,{data:d,at:Date.now(),detail:false});
+ if(quiet&&prev)crmPatchList(root,state,prev);else crmList(root,state);
 }
 async function crmMount(root){
  const marker={};crmStates.set(root,marker);
@@ -654,10 +680,14 @@ document.addEventListener('click',async e=>{
  const start=action==='next'?state.data.next:action==='previous'?Math.max(0,state.start-50):state.start||0;
  crmRefresh(root,{stage:state.stage||'',query:state.query||'',start});
 });
-setInterval(()=>{
+const crmRefreshMs=60000;
+function crmAutoRefresh(force=false){
  const root=crmRoot(),state=crmStates.get(root);
- if(!document.hidden&&state?.data&&!state.busy&&!state.detail&&!root.querySelector('details[open]')&&!root.contains(document.activeElement))
-  crmRefresh(root,{stage:state.stage,query:state.query,start:state.start},true);
-},120000);
-
+ if(document.hidden||!navigator.onLine||!state?.data||state.busy||state.detail||state.start!==0)return;
+ if(Date.now()-(state.attemptAt||state.at)<(force?5000:crmRefreshMs))return;
+ void crmRefresh(root,{stage:state.stage,query:state.query,start:0},true);
+}
+setInterval(()=>crmAutoRefresh(),10000);
+for(const event of ['focus','online','zadachnik-android-resume'])addEventListener(event,()=>crmAutoRefresh(true));
+document.addEventListener('visibilitychange',()=>crmAutoRefresh(true));
 if(crmRoot())void crmMount(crmRoot());

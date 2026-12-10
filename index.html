@@ -889,7 +889,7 @@ document.addEventListener('click',async ev=>{
   const loading=md.querySelector('[role="status"]');
   let timer;
   try{
-   const module=await Promise.race([import('./sync-app.mjs?v=2026-12-10-10'),
+   const module=await Promise.race([import('./sync-app.mjs?v=2026-12-10-11'),
     new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),6500)})]);
    if(modal.open&&loading?.isConnected)await module.openYandexConnection();
   }catch{
@@ -2691,7 +2691,7 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 .crm-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .crm-filter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:9px;align-items:end}
 .crm-check{display:flex;align-items:flex-start;gap:9px}.crm-check input{width:auto;margin:4px 0 0}
-.crm-rows{display:grid;gap:5px}.crm-row{display:grid;gap:2px;text-align:left;border:1px solid var(--line);border-radius:11px;background:var(--glass);padding:10px;overflow-wrap:anywhere}
+.crm-rows{display:grid;gap:5px}.crm-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;text-align:left;border:1px solid var(--line);border-radius:11px;background:var(--glass);overflow-wrap:anywhere}.crm-deal-link{display:grid;gap:2px;padding:10px;color:inherit;text-decoration:none;border-radius:11px}.crm-deal-link:hover strong{text-decoration:underline}.crm-fields-button{margin-right:8px}
 .crm-fields{display:grid;gap:8px;margin:0}.crm-fields>div{border-bottom:1px solid var(--line);padding:5px 0}.crm-fields dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.crm-fields dt{color:var(--sub);font-size:12px}
 @media(max-width:590px){.shell .side nav{grid-template-columns:repeat(6,minmax(0,1fr))}.crm-filter{grid-template-columns:minmax(0,1fr)}.crm-filter .btn{justify-self:start}}
-</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs?v=2026-12-10-10" type="module"></script></body></html>
+</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs?v=2026-12-10-11" type="module"></script></body></html>
