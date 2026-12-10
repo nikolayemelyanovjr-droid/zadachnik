@@ -880,7 +880,7 @@ document.addEventListener('click',async ev=>{
   const loading=md.querySelector('[role="status"]');
   let timer;
   try{
-   const module=await Promise.race([import('./sync-app.mjs?v=2026-12-10-8'),
+   const module=await Promise.race([import('./sync-app.mjs?v=2026-12-10-9'),
     new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),6500)})]);
    if(modal.open&&loading?.isConnected)await module.openYandexConnection();
   }catch{
@@ -2678,4 +2678,4 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 .task-tile-check>i{display:grid;place-items:center;width:11px;height:11px;border:1px solid #7f97ad;border-radius:3px;margin-top:2px;color:#22674a;font-size:9px;font-weight:800;font-style:normal;line-height:1}
 .task-tile-check.is-done>i{background:#e5f4ec;border-color:#629a80}
 .task-tile-check.is-done>span{color:#4b6a61}
-</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs?v=2026-12-10-8" type="module"></script></body></html>
+</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs?v=2026-12-10-9" type="module"></script></body></html>
