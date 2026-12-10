@@ -65,7 +65,7 @@
    const dir=firstDir(t);
    for(const [start,end] of dates)result.push({kind:'task',obj:t,start,end,dir});
   }
-  for(const e of S.events)if(!e.removed&&dateOk(e.date)){
+  for(const e of S.events)if(!e.removed&&!e.deletedByUser&&dateOk(e.date)){
    const linked=eventDirs.get(e.id);
    const fromTasks=linked?[...linked.prep,...linked.all]:[];
    result.push({kind:'event',obj:e,start:e.date,end:eventEnd(e),dir:meetingDirection(e,fromTasks)});
@@ -83,7 +83,7 @@
   let html='<div class="stack cal-week">';
   for(let i=0;i<7;i++){
    const date=step(mon,i), today=date===now;
-   const es=S.events.filter(e=>!e.removed&&dateOk(e.date)&&e.date<=date&&eventEnd(e)>=date)
+   const es=S.events.filter(e=>!e.removed&&!e.deletedByUser&&dateOk(e.date)&&e.date<=date&&eventEnd(e)>=date)
     .sort((a,b)=>(a.time||'').localeCompare(b.time||''));
    const ts=S.tasks.filter(t=>active(t)&&(t.due===date||t.plan===date||t.follow===date||(today&&t.status==='doing'))).sort(order);
    html+=panel(fmt(date,DAY_OPTIONS),es.map(evt).join('')+ts.map(t=>row(t)).join('')||empty('Нет запланированных дел.'),today?badge('Сегодня','blue'):'');
@@ -182,6 +182,7 @@
    '</div><div class="cal-arrows" role="group" aria-label="Период календаря"><button type="button" class="btn" data-cal-step="-1" aria-label="'+prev+
    '" title="'+prev+'">‹</button><button type="button" class="btn" data-cal-today>Сегодня</button><button type="button" class="btn" data-cal-step="1" aria-label="'+next+
    '" title="'+next+'">›</button>'+btn('new-event','＋ Встреча','','primary')+'</div></div>'+
+   calendarImportControls()+
    (mode==='week'?weekView(d):legend()+(mode==='month'?monthView(d,items):yearView(d,items)));
  }
  function move(n){
@@ -193,6 +194,10 @@
  }
  const style=document.createElement('style');
  style.textContent=`
+.cal-import{padding:10px 12px;margin:0 0 15px}.cal-import summary{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:650;list-style:none}
+.cal-import summary::-webkit-details-marker{display:none}.cal-import summary::before{content:'›';font-size:20px;line-height:1;color:var(--blue)}
+.cal-import[open] summary::before{transform:rotate(90deg)}.cal-import summary .badge{margin-inline-start:auto}
+.cal-import input[type=file]{width:100%;margin-block:5px}.cal-import [role=status]{min-height:1em}
 .cal-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px 14px;flex-wrap:wrap;margin:0 0 15px}
 .cal-switch,.cal-arrows,.cal-key{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .cal-switch .chip{padding-inline:13px}.cal-arrows:has([data-cal-step]) [data-cal-step]{font-size:21px;padding:2px 12px}

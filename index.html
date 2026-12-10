@@ -43,7 +43,7 @@ function replaceLocalState(next){
  }catch{local=false;return false}
 }
 let page='today',area='',colId='',reportType='all',archive='all',start=day(-7),end=now,reportArea='',calendarOffset=0,expanded=false,feedback;
-const C=id=>S.cols.find(c=>c.id===id),T=id=>S.tasks.find(t=>t.id===id),E=id=>S.events.find(e=>e.id===id);
+const C=id=>S.cols.find(c=>c.id===id),T=id=>S.tasks.find(t=>t.id===id),E=id=>S.events.find(e=>e.id===id&&!e.deletedByUser);
 const directions=t=>[...new Set([...(t.dirs||[]),...(C(t.col)?.dirs||[])])];
 const active=t=>!['done','failed'].includes(t.status), evTitle=t=>E(t.event)?.title;
 const kind=c=>c.kind==='process'?'Постоянный процесс':'Проект';
@@ -187,7 +187,7 @@ function mainToday(){
  const selected=selectedStatuses('today'), matches=t=>selected.includes(t.status);
  const list=S.tasks.filter(t=>active(t)&&matches(t)).sort(order), due=list.filter(t=>urgent(t)&&!pendingDetails(t));
  const closed=S.tasks.filter(t=>!active(t)&&matches(t)).sort(activeOrder);
- const es=S.events.filter(e=>!e.removed&&e.date===now).sort((a,b)=>a.time.localeCompare(b.time));
+ const es=S.events.filter(e=>!e.removed&&!e.deletedByUser&&e.date===now).sort((a,b)=>a.time.localeCompare(b.time));
  const rest=list.filter(t=>!urgent(t)&&!pendingDetails(t));
  return hero(fmt(now,{weekday:'long',day:'numeric',month:'long'}),'Сегодня','Сначала то, что нельзя пропустить. Просрочка остаётся видимой, даже когда задача ждёт ответа.',
  '<div class="today-toolbar"><div class="metrics">'+
@@ -263,7 +263,6 @@ function sidebarIcon(k){
   today:'<circle cx="12" cy="12" r="8.6"/><path d="M12 7.3v5l3 1.8"/>',
   work:'<rect x="3.1" y="7.5" width="17.8" height="12.1" rx="2.1"/><path d="M8.2 7.5V6.2A1.7 1.7 0 0 1 9.9 4.5h4.2a1.7 1.7 0 0 1 1.7 1.7v1.3M3.3 12.3c5.8 2.4 11.6 2.4 17.4 0M12 12.4v2.7"/>',
   week:'<rect x="3.5" y="5.6" width="17" height="14.8" rx="2.2"/><path d="M7.5 3.8v3.7m9-3.7v3.7M3.7 10h16.6M8 14h.1m3.9 0h.1m3.9 0h.1M8 17.2h.1m3.9 0h.1m3.9 0h.1"/>',
-  meetings:'<circle cx="9.3" cy="8" r="2.9"/><path d="M3.7 19.5v-1.6a5.6 5.6 0 0 1 11.2 0v1.6m.3-14.2a2.9 2.9 0 0 1 0 5.6m2.5 2.2a4.6 4.6 0 0 1 2.6 4.1v2.3"/>',
   report:'<path d="M5 4v15h15M9 15v-3m4 3V8m4 7V5"/>',
   archive:'<rect x="3.5" y="4.3" width="17" height="4.1" rx="1"/><path d="M5.2 8.5v10a1.6 1.6 0 0 0 1.6 1.6h10.4a1.6 1.6 0 0 0 1.6-1.6v-10M9.6 12.3h4.8"/>'
  };
@@ -271,9 +270,9 @@ function sidebarIcon(k){
 }
 
 function render(){
- const nav=[['today','◷','Сегодня'],['work','▦','Работа'],['week','▥','Календарь'],['meetings','◫','Встречи'],['report','≋','Отчёт'],['archive','▣','Архив']];
+ const nav=[['today','◷','Сегодня'],['work','▦','Работа'],['week','▥','Календарь'],['report','≋','Отчёт'],['archive','▣','Архив']];
  q('#nav').innerHTML=nav.map(([k,ic,t])=>'<button class="nav" data-a="nav" data-id="'+k+'" '+(page===k?'aria-current="page"':'')+'><span class="nav-icon-wrap" aria-hidden="true">'+sidebarIcon(k)+'</span><span class="nav-title">'+t+'</span></button>').join('');
- q('#view').innerHTML=({today:mainToday,work,week:calendar,meetings:meetingsPage,report:reports,archive:archivePage,search:searchPage,alerts:alertsPage}[page])();
+ q('#view').innerHTML=({today:mainToday,work,week:calendar,report:reports,archive:archivePage,search:searchPage,alerts:alertsPage}[page])();
  q('#persist').textContent=local?'Данные хранятся только в этом браузере.':'Сохранение недоступно: изменения действуют до закрытия страницы.';
  q('#expand-all')?.addEventListener('toggle',e=>{expanded=e.currentTarget.open});renderHead();
 }
@@ -291,7 +290,7 @@ const actions=s=>'<div class="tools">'+s+'</div>';
 const submit=(v='Сохранить')=>'<button type="submit" class="primary">'+h(v)+'</button>';
 const form=(kind,id,html)=>'<form data-form="'+kind+'" data-id="'+h(id)+'">'+html+'</form>';
 const cols=c=>sel('col',[['','Без проекта / процесса'],...S.cols.map(g=>[g.id,g.title])],c);
-const events=e=>sel('event',[['','Без встречи'],...S.events.filter(g=>!g.removed||g.id===e).map(g=>[g.id,fmt(g.date)+' · '+g.title])],e);
+const events=e=>sel('event',[['','Без встречи'],...S.events.filter(g=>!g.deletedByUser&&(!g.removed||g.id===e)).map(g=>[g.id,fmt(g.date)+' · '+g.title])],e);
 const phase=p=>sel('phase',[['','Без уточнения'],['before','До встречи'],['after','После встречи']],p);
 const dchecks=(selected)=>'<fieldset class="wide"><legend>Направления</legend>'+dirs.map(([k,n])=>'<label><input type="checkbox" name="dirs" value="'+h(k)+'" '+(selected.includes(k)?'checked':'')+'>'+h(n)+'</label>').join('')+'</fieldset>';
 const subsection=(title,body)=>'<div class="line"></div><div class="ph"><h3>'+h(title)+'</h3></div>'+body;
@@ -723,13 +722,28 @@ function addResult(c,close=false){
  actions(submit(close?'Завершить':'Добавить в отчёт')+btn('close','Отмена'))));
 }
 function meeting(e){
+ if(!e||e.removed||e.deletedByUser)return;
  const ts=S.tasks.filter(t=>t.event===e.id), direction=meetingDirection(e);
  const directionTag='<p class="meeting-direction-tag" style="--meeting-tone:'+(direction?.[2]||meetingNeutral)+'">'+h(direction?.[1]||'Без направления')+'</p>';
  const list=p=>ts.filter(t=>t.phase===p).map(t=>row(t)).join('')||empty(p==='before'?'Нет задач подготовки.':'Пока нет задач.');
  show(e.title,(e.source?'Яндекс / импорт':'Встреча')+' · '+fmt(e.date)+' · '+(e.time||'весь день'),directionTag+(e.source?'<p class="muted">'+h([e.calendar,e.location].filter(Boolean).join(' · '))+'</p>':'')+'<p class="code">'+h(e.note)+'</p>'+
  (e.moved?'<div class="note warn">Встреча перенесена. Проверьте подготовку: её крайний срок не изменился.</div>':'')+
  subsection('Подготовка',list('before')+actions(btn('event-task','＋ Подготовка',e.id)))+subsection('После встречи',list('after')+actions(btn('event-after','＋ Поручение',e.id)))+
- (ts.some(t=>!t.phase)?subsection('Связанные задачи',list('')):'')+actions((e.source?'':pencil('edit-event','Редактировать или перенести встречу',e.id))+btn('export-meeting','Скачать .ics',e.id)));
+ (ts.some(t=>!t.phase)?subsection('Связанные задачи',list('')):'')+eventReminderPanel(e)+
+ actions((e.source?'':pencil('edit-event','Редактировать или перенести встречу',e.id))+trashEvent(e)+btn('export-meeting','Скачать .ics',e.id)));
+}
+function trashEvent(e){
+ return '<button type="button" class="btn pencil-btn task-trash" data-a="delete-event" data-id="'+h(e.id)+'" title="Удалить встречу" aria-label="Удалить встречу">'+
+ '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3.5 0-1 13h-11l-1-13M10 10v7m4-7v7"/></svg></button>';
+}
+function confirmDeleteEvent(e){
+ if(!e||e.removed)return;
+ const linked=S.tasks.filter(t=>t.event===e.id).length;
+ show('Удалить встречу?',e.title,form('delete-event',e.id,'<p class="note warn">Встреча и её напоминания будут удалены.'+
+ (linked?' Связанные задачи останутся, но будут отвязаны от встречи.':'')+
+ (e.source?' Событие во внешнем календаре не изменится.':'')+
+ ' При включённой синхронизации встреча исчезнет и с других устройств.</p>'+
+ actions('<button class="primary task-delete-confirm" type="submit">Удалить встречу</button>'+btn('event','Отмена',e.id,'ghost'))));
 }
 function editEvent(e){
  show(e?'Редактировать встречу':'Новая встреча','Личный календарь',form('event',e?.id||'',
@@ -737,7 +751,7 @@ function editEvent(e){
 }
 function makeLinkedMeeting(s,d,col,assigned){
  if(!d.has('add-meeting'))return null;
- return {id:uid(),title:s('linked-title'),date:s('linked-date'),time:s('linked-time'),col,dirs:assigned||[],note:s('linked-note')};
+ return {id:uid(),title:s('linked-title'),date:s('linked-date'),time:s('linked-time'),col,dirs:assigned||[],note:s('linked-note'),remindSince:Date.now()};
 }
 document.addEventListener('keydown',ev=>{
  const picker=modal.open&&md.querySelector('.task-state[open]');
@@ -781,6 +795,9 @@ document.addEventListener('click',async ev=>{
  case 'report-filter':reportType=id;render();break;
  case 'week':calendarOffset=id==='0'?0:calendarOffset+Number(id);render();break;
  case 'event':meeting(e);break;
+ case 'delete-event':confirmDeleteEvent(e);break;
+ case 'event-rem-remove':if(e&&!e.removed){e.eventReminders=(e.eventReminders||[]).filter(r=>r.id!==b.dataset.extra);finish();openEventReminders(e);say('Напоминание удалено')}break;
+ case 'exact-alerts':window.ZadachnikAndroid?.enableExactReminders?.();break;
  case 'new-event':editEvent();break;
  case 'edit-event':editEvent(e);break;
  case 'event-task':newTask(e.col,e.id,'before');break;
@@ -798,9 +815,40 @@ document.addEventListener('submit',async ev=>{
  const ds=d.getAll('dirs').filter(x=>dirs.some(dir=>dir[0]===x));const e=E(s('event'));
  if(['new','edit','col','event'].includes(k)&&!s('title'))return say('Укажите название.');
  if(['move','failed','result','close-col'].includes(k)&&!s('note'))return say('Добавьте короткое пояснение.');
+ if(k==='delete-event'){
+  const old=E(id);if(!old||old.removed)return;
+  // Imported occurrences keep only the sync/import identity so refreshing the same source cannot revive them.
+  const suppressed=old.source&&old.externalKey?{id:old.id,title:'Удалённая встреча',date:old.date,time:old.time||'',source:old.source,externalKey:old.externalKey,removed:true,deletedByUser:true}:null;
+  const next={...S,events:S.events.flatMap(x=>x.id===id?(suppressed?[suppressed]:[]):[x]),
+   tasks:S.tasks.map(x=>x.event===id?{...x,event:'',phase:''}:x),
+   alerts:(S.alerts||[]).filter(x=>x.kind!=='event'||x.id!==id)};
+  if(!replaceLocalState(next))return say('Не удалось удалить встречу.');
+  document.dispatchEvent(new Event('zadachnik-local-saved'));
+  modal.close();render();say('Встреча удалена');return;
+ }
+ if(k==='event-rem-add'){
+  const item=E(id);if(!item||item.removed)return;
+  const entries=item.eventReminders||[],created=Date.now();
+  if(entries.length>=20)return say('У встречи может быть до 20 дополнительных напоминаний.');
+  let next;
+  if(item.time){
+   const minutes=Number(s('minutes')), start=localDT(item.date,item.time);
+   if(!Number.isInteger(minutes)||minutes<1||minutes>10080)return say('Укажи от 1 до 10 080 минут.');
+   if(minutes===15)return say('Напоминание за 15 минут можно включить выше.');
+   if(start-minutes*60000<=created)return say('Выбранное время напоминания уже прошло.');
+   if(entries.some(r=>r.minutes===minutes))return say('Такое напоминание уже есть.');
+   next={id:uid(),minutes,created};
+  }else{
+   const date=s('rem-date'),time=s('rem-time'),at=localDT(date,time);
+   if(!Number.isFinite(at)||at<=created)return say('Выбери будущую дату и время.');
+   if(entries.some(r=>r.date===date&&r.time===time))return say('Такое напоминание уже есть.');
+   next={id:uid(),date,time,created};
+  }
+  item.eventReminders=[...entries,next];finish();openEventReminders(item);say('Напоминание добавлено');return;
+ }
  if(k==='delete-task'){
   if(!t)return;
-  const next={...S,tasks:S.tasks.filter(x=>x.id!==id),alerts:(S.alerts||[]).filter(x=>x.id!==id)};
+  const next={...S,tasks:S.tasks.filter(x=>x.id!==id),alerts:(S.alerts||[]).filter(x=>x.kind==='event'||x.id!==id)};
   if(!replaceLocalState(next))return say('Не удалось удалить задачу.');
   document.dispatchEvent(new Event('zadachnik-local-saved'));
   modal.close();render();say('Задача удалена');return;
@@ -813,7 +861,7 @@ document.addEventListener('submit',async ev=>{
  if(d.has('add-meeting')&&(!s('linked-title')||!s('linked-date')||!s('linked-time')))return say('Заполни название, дату и время новой встречи.');
  if(s('record-mode')==='meeting'){
   const picked=d.getAll('meeting-dirs').filter(x=>dirs.some(dir=>dir[0]===x));
-  const item={id:uid(),title:s('title'),date:s('meeting-date'),time:s('meeting-time'),col:C(s('meeting-col'))?.id||'',dirs:picked,note:s('meeting-note')};
+  const item={id:uid(),title:s('title'),date:s('meeting-date'),time:s('meeting-time'),col:C(s('meeting-col'))?.id||'',dirs:picked,note:s('meeting-note'),remindSince:Date.now()};
   if(!item.date||!item.time)return say('Укажи дату и время встречи.');
   S.events.push(item);finish();meeting(item);say('Встреча создана');return;
  }
@@ -912,14 +960,21 @@ document.addEventListener('submit',async ev=>{
  (S.notes??=[]).push({id:uid(),col:c.id,date:now,note:s('note')});finish();modal.close();say('Результат добавлен в отчёт');return;
  }
  if(k==='event'){
- const old=E(id);const item={id:id||uid(),title:s('title'),date:s('date'),time:s('time'),col:C(s('col'))?.id||'',dirs:ds,note:s('note'),moved:!!(old?.moved||(old&&(old.date!==s('date')||old.time!==s('time'))))};
+ const old=E(id);
+ if(id&&(!old||old.removed))return say('Встреча больше недоступна.');
+ const changed=!old||old.date!==s('date')||old.time!==s('time');
+ const item={id:id||uid(),title:s('title'),date:s('date'),time:s('time'),col:C(s('col'))?.id||'',dirs:ds,note:s('note'),moved:!!(old?.moved||(old&&changed)),remindSince:changed?Date.now():old.remindSince||0};
  if(old)Object.assign(old,item);else S.events.push(item);
- finish();meeting(item);say('Встреча сохранена');return;
+ finish();meeting(old||item);say('Встреча сохранена');return;
  }
  finish();taskView(t);if(k==='move')revealCurrentStatus();say(k==='move'?'Задача перенесена':'Изменения сохранены');
 });
 document.addEventListener('change',ev=>{
  const el=ev.target;
+ if(el.matches('[data-event-default]')){
+  const item=E(el.dataset.eventDefault);
+  if(item&&!item.removed){item.eventAlertOff=!el.checked;if(el.checked)item.remindSince=Date.now();finish();openEventReminders(item)}
+ }
  if(el.id==='report-start'&&el.value){start=el.value;render()}
  if(el.id==='report-end'&&el.value){end=el.value;render()}
  if(el.id==='report-area'){reportArea=el.value;render()}
@@ -1194,6 +1249,43 @@ function slots(t,n){
  for(const r of reminderEntries(t))for(const at of nearestRule(r,n))if(Number.isFinite(at))out.push({at,key:'r:'+t.id+':'+r.id+':'+at,t,why:r.text||'Напоминание по задаче',created:r.created||0});
  return out;
 }
+const eventRuleLabel=n=>'За '+(n%1440===0?n/1440+' дн.':n%60===0?n/60+' ч.':n+' мин.')+' до встречи';
+function eventReminderRules(e){
+ if(e.removed||e.deletedByUser||!e.date)return [];
+ const rows=[], cutoff=e.remindSince||0;
+ if(e.time&&!e.eventAlertOff)rows.push({id:'default',minutes:15,created:cutoff});
+ for(const r of e.eventReminders||[]){
+  if(Number.isInteger(r.minutes)&&r.minutes>=1&&r.minutes<=10080&&e.time)rows.push({...r,created:Math.max(r.created||0,cutoff)});
+  else if(r.date&&r.time)rows.push(r);
+ }
+ return rows.map(r=>{
+  const offset=(r.minutes||0)*60000, when=offset?e.date+'T'+e.time:r.date+'T'+r.time;
+  const target=new Date(when+':00').getTime(), at=target-offset;
+  return {at,when,offset,key:'e:'+e.id+':'+r.id,deadline:offset?target:0,created:r.created||0,
+   why:offset?eventRuleLabel(r.minutes):'Напоминание о встрече'};
+ }).filter(r=>Number.isFinite(r.at));
+}
+function openEventReminders(e){meeting(e);const d=md.querySelector('[data-event-rem]');if(d)d.open=true}
+function eventReminderPanel(e){
+ const rules=eventReminderRules(e);
+ const defaults=e.time?'<label class="inline"><span><input type="checkbox" data-event-default="'+h(e.id)+'" '+(e.eventAlertOff?'':'checked')+'> За 15 минут до встречи</span></label>':
+  '<p class="muted">У встречи на весь день нет времени начала. Можно задать точную дату и время напоминания.</p>';
+ const list=(e.eventReminders||[]).map(r=>{
+  const x=rules.find(x=>x.key==='e:'+e.id+':'+r.id);
+  return '<div class="reminder-row"><div><strong>'+h(r.minutes?eventRuleLabel(r.minutes):'Своё напоминание')+'</strong>'+
+   (x?'<div class="muted">'+h(timeText(x.at))+'</div>':'')+'</div><button type="button" class="ghost small-btn" data-a="event-rem-remove" data-id="'+h(e.id)+'" data-extra="'+h(r.id)+'" aria-label="Удалить напоминание">×</button></div>';
+ }).join('');
+ const custom=e.time?fields(label('За сколько минут',input('minutes','60','number','min="1" max="10080" step="1" required'))):
+  fields(label('Дата напоминания',input('rem-date',e.date,'date','required'))+label('Время напоминания',input('rem-time','09:00','time','required')));
+ const defaultTime=rules.find(x=>x.key==='e:'+e.id+':default'&&x.at>=x.created&&x.at>Date.now());
+ const explanation=window.ZadachnikAndroid
+  ?'<p class="muted">Для фоновых сигналов разреши уведомления Android. Для доставки ближе к указанному времени разреши также точные напоминания.</p>'+
+    actions(btn('browser-alerts','Разрешить уведомления','','ghost small-btn')+btn('exact-alerts','Точные напоминания','','ghost small-btn'))
+  :'<p class="muted">В браузере напоминания работают, пока задачник открыт.</p>';
+ return '<details class="sectiongap" data-event-rem><summary>Напоминания'+(e.time&&!e.eventAlertOff?' · за 15 минут':'')+
+  ((e.eventReminders||[]).length?' · своих: '+e.eventReminders.length:'')+'</summary>'+defaults+(defaultTime?'<p class="muted">Следующий сигнал: '+h(timeText(defaultTime.at))+'</p>':'')+list+
+  form('event-rem-add',e.id,custom+actions(submit('Добавить напоминание')))+explanation+'</details>';
+}
 function reminderPanel(t){
  const d=t.due?slots({...t,status:'open',reminders:[]},Date.now()).map(x=>'<div class="muted">'+h(x.why)+' · '+h(timeText(x.at))+'</div>').join(''):'';
  const list=reminderEntries(t).map(r=>'<div class="reminder-row"><div><strong>'+h(r.text||'Напоминание')+'</strong><div class="muted">'+h(fmt(r.date)+' · '+r.time+' · '+freqNames[r.freq])+'</div></div>'+
@@ -1213,25 +1305,29 @@ function alertSummary(){
 }
 function alertsPage(){
  const nowMs=Date.now();
- const future=S.tasks.flatMap(t=>slots(t,nowMs)).filter(x=>x.at>nowMs).sort((a,b)=>a.at-b.at);
- const rows=alertList().slice().sort((a,b)=>Number(a.read)-Number(b.read)||b.at-a.at).map(x=>'<div class="row '+(x.read?'alert-read':'')+'"><div class="grow"><div class="muted">'+h(timeText(x.at))+'</div>'+btn('task',T(x.id)?.title||x.title,x.id,'link')+'<div>'+h(x.why)+'</div></div>'+
+ const future=allAlerts(nowMs).filter(x=>x.at>nowMs&&x.at>=x.created).sort((a,b)=>a.at-b.at);
+ const rows=alertList().slice().sort((a,b)=>Number(a.read)-Number(b.read)||b.at-a.at).map(x=>'<div class="row '+(x.read?'alert-read':'')+'"><div class="grow"><div class="muted">'+h(timeText(x.at))+'</div>'+(x.kind==='event'&&E(x.id)?btn('event',E(x.id).title,x.id,'link'):x.kind!=='event'&&T(x.id)?btn('task',T(x.id).title,x.id,'link'):'<strong>'+h(x.title)+'</strong>')+'<div>'+h(x.why)+'</div></div>'+
  (!x.read?btn('read-alert','Прочитано',x.key,'ghost'):'')+'</div>').join('');
  return hero('Локальные сигналы','Уведомления','Напоминания проверяются открытой страницей. Закрытый HTML не отправляет уведомления.')+
  '<div class="stack">'+  panel('История сигналов',rows||empty('Пока ни одного сигнала.'),rows?btn('read-all','Прочитать все'):'')+
- panel('Ближайшие сигналы',future.slice(0,30).map(x=>'<div class="row"><span class="badge">'+h(timeText(x.at))+'</span><div>'+btn('task',x.t.title,x.t.id,'link')+'<div class="muted">'+h(x.why)+'</div></div></div>').join('')||empty('Нет будущих сигналов.'))+
- panel('Проверить уведомления','<div class="note">Сигнал всегда появляется здесь. Системное окно доступно, только если браузер поддерживает уведомления и вы дали разрешение.</div>'+actions(btn('test-alert','Проверить сигнал')+btn('browser-alerts','Разрешить системные уведомления')))+'</div>';
+ panel('Ближайшие сигналы',future.slice(0,30).map(x=>'<div class="row"><span class="badge">'+h(timeText(x.at))+'</span><div>'+btn(x.kind,x.item.title,x.item.id,'link')+'<div class="muted">'+h(x.why)+'</div></div></div>').join('')||empty('Нет будущих сигналов.'))+
+ panel('Проверить уведомления','<div class="note">Сигнал всегда появляется здесь. Системное окно доступно, только если браузер поддерживает уведомления и вы дали разрешение.</div>'+actions(btn('test-alert','Проверить сигнал')+btn('browser-alerts','Разрешить системные уведомления')+(window.ZadachnikAndroid?btn('exact-alerts','Точные напоминания'):'') ))+'</div>';
 }
 function tellSystem(title,body){
  try{if(globalThis.Notification?.permission==='granted')new Notification(title,{body})}catch{}
+}
+function allAlerts(n){
+ return [...S.tasks.flatMap(t=>slots(t,n).map(x=>({...x,kind:'task',item:t}))),
+  ...S.events.flatMap(e=>eventReminderRules(e).map(x=>({...x,key:x.key+':'+x.at,kind:'event',item:e})))];
 }
 function scan(n=Date.now()){
  if(alertsRunning)return;
  alertsRunning=true;
  try{
  const seen=alertsSeen(), received=[];
- for(const t of S.tasks)for(const x of slots(t,n)){
+ for(const x of allAlerts(n)){
   if(x.at>n||x.at<x.created||n-x.at>24*3600000||seen[x.key]||(x.deadline&&n>=x.deadline))continue;
-  seen[x.key]=n;received.push({key:x.key,id:t.id,title:t.title,why:x.why,at:x.at,read:false});
+  seen[x.key]=n;received.push({key:x.key,id:x.item.id,kind:x.kind,title:x.item.title,why:x.why,at:x.at,read:false});
  }
  if(received.length){
   alertList().push(...received);if(S.alerts.length>150)S.alerts=S.alerts.slice(-150);
@@ -1364,7 +1460,7 @@ const ICAL=(()=>{const module={exports:{}};const exports=module.exports;
 return module.exports;})();</script>
 <script>
 'use strict';
-const tabLabels={today:'Сегодня',work:'Работа',week:'Календарь',meetings:'Встречи',report:'Отчёт',archive:'Архив',search:'Поиск',alerts:'Уведомления'};
+const tabLabels={today:'Сегодня',work:'Работа',week:'Календарь',report:'Отчёт',archive:'Архив',search:'Поиск',alerts:'Уведомления'};
 const navTrail=[];
 let lastRoute={page:'today',area:'',col:'',query:''}, justBack=false;
 const materialsOpen=new Set();
@@ -1388,6 +1484,7 @@ const route=()=>({page,area:page==='work'?area:'',col:page==='work'?colId:'',que
 const routeKey=r=>[r.page,r.area,r.col,r.query].join('|');
 const priorJump=jump;
 jump=function(p){
+ if(p==='meetings')p='week';
  const dst={page:p,area:p==='work'?area:'',col:p==='work'?colId:'',query:p==='search'?query:''};
  if(!justBack&&routeKey(lastRoute)!==routeKey(dst))navTrail.push(lastRoute);
  lastRoute=dst;
@@ -1436,8 +1533,8 @@ bellWrap.addEventListener('click',e=>{
  hideBell(true);const rec=alertList().find(x=>x.key===item.dataset.id);
  if(!rec)return;
  rec.read=true;finish();
- const taskRec=T(rec.id);
- if(taskRec)taskView(taskRec);else jump('alerts');
+ const eventRec=rec.kind==='event'?E(rec.id):null, taskRec=rec.kind!=='event'?T(rec.id):null;
+ if(eventRec&&!eventRec.removed)meeting(eventRec);else if(taskRec)taskView(taskRec);else jump('alerts');
 });
 
 const crumbSlash='<span class="path-divider" aria-hidden="true">›</span>';
@@ -1571,38 +1668,29 @@ function tick(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
 modal.addEventListener('close',()=>{if(!q('.shell').inert)tick()});
-let meetingScope='future', meetingLimit=200, syncStart=day(-366), syncEnd=day(366);
+let syncStart=day(-366), syncEnd=day(366), calendarImportOpen=false;
 let syncText='', pulling=false, localKey='';
 const isLoopback=location.protocol==='http:'&&location.hostname==='127.0.0.1';
 const liveSource='yandex-caldav-v1';
 const ymDocs='https://yandex.ru/support/yandex-360/customers/calendar/web/ru/data-exchange/export';
 const dateInputOk=x=>/^\d{4}-\d\d-\d\d$/.test(x||'');
 const mt=(v)=>String(v||'').trim();
-const startOrder=(a,b)=>(a.date+(a.time||'00:00')).localeCompare(b.date+(b.time||'00:00'))||a.title.localeCompare(b.title,'ru');
-function meetingsPage(){
- const records=S.events.filter(e=>!e.removed).sort(startOrder);
- const upcoming=e=>e.date>now||(e.date===now&&(!e.time||localDT(e.date,e.time)>=Date.now()));
- const upcomingN=records.filter(upcoming).length;
- const rows=meetingScope==='past'?records.filter(e=>!upcoming(e)).reverse():meetingScope==='all'?records:records.filter(upcoming);
- const imported=records.filter(x=>x.source).length;
- let date='';
- const items=rows.slice(0,meetingLimit).map(e=>{
-  const head=e.date===date?'':('<h3 class="meet-date">'+h(fmt(e.date,{weekday:'long',day:'numeric',month:'long',year:'numeric'}))+'</h3>');date=e.date;
-  return head+'<div'+meetingRowAttrs(e)+'><span class="badge meeting-time nobr">'+h(e.time||'Весь день')+'</span><button type="button" class="open" data-a="event" data-id="'+h(e.id)+'"><strong>'+h(e.title)+'</strong><span class="muted">'+h([e.calendar||(e.source?'Импорт .ics':'Задачник'),e.location].filter(Boolean).join(' · '))+'</span></button></div>';
- }).join('');
- const calStatus=localKey?(syncText||'Локальный помощник готов к загрузке.'): 'Автоматическое подключение не настроено. Можно загрузить .ics из Яндекс Календаря без входа.';
- return hero('Календарь','Встречи','Все встречи из «Задачника» и загруженных календарей. Здесь же можно запланировать новую встречу.')+
- '<div class="tools">'+btn('new-event','＋ Встреча','','primary')+
- [['future','Предстоящие · '+upcomingN],['past','Прошедшие · '+(records.length-upcomingN)],['all','Все · '+records.length]].map(([k,n])=>chip('meeting-scope',n,k,meetingScope)).join('')+'</div>'+
- '<div class="stack">'+panel('Яндекс Календарь','<p class="muted" id="calendar-status">'+h(calStatus)+'</p>'+
- '<details class="sectiongap" id="calendar-options"><summary>Загрузка календаря</summary><p class="muted">Укажи период для загрузки через CalDAV или раскрытия повторов из файла. Отдельные события в .ics импортируются целиком.</p>'+
+function calendarImportControls(){
+ const imported=S.events.filter(e=>!e.removed&&!e.deletedByUser&&e.source).length;
+ const status=syncText||(localKey?'Локальный помощник готов к загрузке.':'Можно загрузить .ics из Яндекс Календаря без входа.');
+ return '<details class="panel cal-import" id="calendar-options"'+(calendarImportOpen?' open':'')+'><summary><span>Импорт календаря</span>'+badge('Импортировано: '+imported)+'</summary>'+
+ '<p class="muted" id="calendar-status" role="status">'+h(status)+'</p>'+
+ '<p class="muted">Укажи период для загрузки через CalDAV или раскрытия повторов из файла. Отдельные события в .ics импортируются целиком.</p>'+
  fields(label('С',input('sync-start',syncStart,'date','id="sync-start"'))+label('По включительно',input('sync-end',syncEnd,'date','id="sync-end"')))+
  '<label class="sectiongap">Импорт файла .ics<input type="file" id="ics-upload" accept=".ics,text/calendar" multiple></label>'+
  '<p class="muted"><a class="att-link" href="'+ymDocs+'" target="_blank" rel="noopener noreferrer">Как выгрузить .ics в Яндекс Календаре</a>. Импорт обновляет тот же календарь при повторной загрузке. Он не меняет события в Яндексе.</p>'+
- (!localKey?'<div class="note">Для автообновления на компьютере открой планировщик через локальный помощник из комплекта. Учётные данные вводятся только в его окно на компьютере, не в HTML и не в чат.</div>':'<div class="note">Яндекс → Задачник. Обновляется каждые пять минут, пока помощник запущен и вкладка открыта. Новые встречи, созданные здесь, остаются в Задачнике.</div>')+'</details>',
- localKey?btn('calendar-sync',pulling?'Загрузка…':'Обновить из Яндекса'):badge('Импортировано: '+imported))+
- panel('Список встреч',items||empty('В этом списке пока нет встреч.')+(rows.length>meetingLimit?btn('more-meetings','Показать ещё встречи','','ghost'):'') )+'</div>';
+ (!localKey?'<div class="note">Для автообновления на компьютере открой планировщик через локальный помощник из комплекта. Учётные данные вводятся только в его окно на компьютере, не в HTML и не в чат.</div>':
+ '<div class="note">Яндекс → Задачник. Обновляется каждые пять минут, пока помощник запущен и вкладка открыта. Новые встречи, созданные здесь, остаются в Задачнике.</div>'+
+ actions(btn('calendar-sync',pulling?'Загрузка…':'Обновить из Яндекса')))+'</details>';
 }
+document.addEventListener('toggle',event=>{
+ if(event.target.id==='calendar-options'&&event.target.isConnected)calendarImportOpen=event.target.open;
+},true);
 const asText=x=>typeof x==='string'?x:'';
 const timePad=x=>String(x).padStart(2,'0');
 const safeHorizon=()=>dateInputOk(syncStart)&&dateInputOk(syncEnd)&&syncStart<=syncEnd&&((parse(syncEnd)-parse(syncStart))/86400000)<=1100;
@@ -1686,15 +1774,21 @@ function mergeCalendar(source,rows,replace=true,within=null){
  for(const x of rows){
   if(fresh.has(x.key))continue;fresh.add(x.key);
   let e=byKey.get(x.key);
-  if(e){updates++;Object.assign(e,{...x,externalKey:x.key,removed:false,col:e.col||''});delete e.key}
-  else {e={...x,id:uid(),source,externalKey:x.key,removed:false};delete e.key;S.events.push(e);added++}
+  if(e?.deletedByUser)continue;
+  if(e){updates++;const changed=e.date!==x.date||e.time!==x.time;Object.assign(e,{...x,externalKey:x.key,removed:false,col:e.col||'',...(changed?{remindSince:Date.now()}:null)});delete e.key}
+  else {e={...x,id:uid(),source,externalKey:x.key,removed:false,remindSince:Date.now()};delete e.key;S.events.push(e);added++}
  }
  if(replace)for(const e of existing)if(!fresh.has(e.externalKey)&&(!within||(e.date>=within[0]&&e.date<=within[1])))e.removed=true;
- finish();return {updates,added,total:fresh.size};
+ finish();return {updates,added,total:updates+added};
 }
 function publishCal(message,keepOptions=false){
  syncText=message;
- if(page==='meetings'&&!modal.open){const node=q('#calendar-options');keepOptions=keepOptions||!!node?.open;render();if(keepOptions&&q('#calendar-options'))q('#calendar-options').open=true}
+ if(keepOptions)calendarImportOpen=true;
+ if(page==='week'&&!modal.open){
+  const node=q('#calendar-options'), status=q('#calendar-status');
+  if(keepOptions&&node)node.open=true;
+  if(status)status.textContent=syncText;
+ }
  say(message);
 }
 async function importFiles(inputEl){
@@ -1712,10 +1806,14 @@ async function importFiles(inputEl){
  }
  publishCal([n?'Загружено встреч: '+n+'.':!text.length?'В выбранном файле или периоде нет встреч.':'',...new Set(text)].filter(Boolean).join(' '),true);
 }
+function updateCalendarSyncButton(){
+ const button=q('#calendar-options [data-a="calendar-sync"]');
+ if(button){button.disabled=pulling;button.textContent=pulling?'Загрузка…':'Обновить из Яндекса'}
+}
 async function syncCalendar(){
  if(!localKey||pulling)return;
  if(!safeHorizon()){publishCal('Некорректный диапазон: максимум три года.',true);return}
- pulling=true;
+ pulling=true;updateCalendarSyncButton();
  const started=Date.now();
  try{
   const interval=[syncStart,syncEnd];const args=new URLSearchParams({from:interval[0],to:interval[1]});
@@ -1731,7 +1829,7 @@ async function syncCalendar(){
   const warnings=bad||clipped||data.unsuccessful?' Часть событий не загружена; старые записи сохранены.':'';
   publishCal('Яндекс · встреч в периоде: '+r.total+' · проверено '+timeText(started)+'.'+warnings);
  }catch(e){publishCal(e.name==='TimeoutError'?'Яндекс не ответил вовремя. Предыдущие встречи сохранены.':e instanceof TypeError?'Локальный помощник не отвечает.':e.message||'Помощник недоступен.')}
- finally{pulling=false}
+ finally{pulling=false;updateCalendarSyncButton()}
 }
 function startCalendar(){
  if(!isLoopback)return;
@@ -1741,7 +1839,7 @@ function startCalendar(){
   localKey=sessionStorage.getItem('planner-ycal-token')||'';
  }catch{}
  if(!localKey)return;
- if(page==='meetings')render();
+ if(page==='week')render();
  syncCalendar();setInterval(()=>{if(!document.hidden)syncCalendar()},300000);
 }
 const sanitizeICS=s=>String(s??'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/,/g,'\\,').replace(/;/g,'\\;').replace(/\r/g,'');
@@ -1760,8 +1858,6 @@ function exportMeeting(e){
 }
 document.addEventListener('click',ev=>{
  const a=ev.target.closest('[data-a]');if(!a)return;
- if(a.dataset.a==='meeting-scope'){meetingScope=a.dataset.id;meetingLimit=200;render()}
- if(a.dataset.a==='more-meetings'){meetingLimit+=200;render()}
  if(a.dataset.a==='calendar-sync')syncCalendar();
  if(a.dataset.a==='export-meeting'){const e=E(a.dataset.id);if(e)exportMeeting(e)}
 });
@@ -1858,7 +1954,10 @@ function normalizeBackup(raw){
     freq:['once','daily','weekly'].includes(r.freq)?r.freq:'once',text:str(r.text,160),created:Date.now()}}).filter(r=>r.date&&r.time)});
  });
  const events=list(s.events).map(x=>{obj(x);return {...fields(x,['title','note','location','calendar','source','sourceKey','externalKey','uid','rrKey','sig'],6000),
-  id:ident(x.id),col:ident(x.col),dirs:ids(x.dirs),date:day(x.date),endDate:day(x.endDate),time:time(x.time),endTime:time(x.endTime),moved:!!x.moved,removed:!!x.removed}});
+  id:ident(x.id),col:ident(x.col),dirs:ids(x.dirs),date:day(x.date),endDate:day(x.endDate),time:time(x.time),endTime:time(x.endTime),moved:!!x.moved,removed:!!(x.removed||x.deletedByUser),deletedByUser:!!x.deletedByUser,
+  remindSince:Date.now(),eventAlertOff:!!x.eventAlertOff,eventReminders:list(x.eventReminders??[],20).map(r=>{obj(r);return {
+   id:ident(r.id)||uid(),...(Number.isInteger(r.minutes)&&r.minutes>=1&&r.minutes<=10080?{minutes:r.minutes}:{date:day(r.date),time:time(r.time)}),created:Date.now()
+  }}).filter(r=>r.minutes||r.date&&r.time)}});
  for(const group of [tasks,cols,events])if(group.some(x=>!x.id||!x.title)||new Set(group.map(x=>x.id)).size!==group.length)throw Error('В копии есть записи без названия или с повторяющимися идентификаторами.');
  const notes=list(s.notes??[]).map(x=>{obj(x);return {id:ident(x.id)||undefined,col:ident(x.col),date:day(x.date),note:str(x.note)}});
  const directionInfo=Object.fromEntries(dirs.flatMap(([id,title])=>{
@@ -2156,7 +2255,7 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 </style><style>.path-items[hidden]{display:none}
 .meet-date{margin:13px 0 5px;color:#425a77;font-size:13px;font-weight:700}
 .meet-date:first-child{margin-top:5px}
-@media(max-width:590px){.shell .side nav{grid-template-columns:repeat(6,minmax(0,1fr));gap:0}.shell .side .nav-title{font-size:9px}.shell .side .nav{padding-left:0;padding-right:0}}
+@media(max-width:590px){.shell .side nav{grid-template-columns:repeat(5,minmax(0,1fr));gap:0}.shell .side .nav-title{font-size:9px}.shell .side .nav{padding-left:0;padding-right:0}}
 </style><style>.apphead .top>.new-quick{width:37px;min-width:37px;height:37px;min-height:37px;padding:0;display:grid;place-items:center;font-size:23px;font-weight:480;line-height:1;border-radius:11px}
 .record-types{display:flex;padding:3px;margin:0 0 11px;border:1px solid #d5e0ee;background:#edf3fabd;border-radius:10px;width:fit-content;gap:3px}
 .record-type{position:relative;display:block;margin:0;cursor:pointer}
