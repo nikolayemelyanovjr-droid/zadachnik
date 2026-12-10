@@ -142,7 +142,7 @@ function meetingDirection(e,linkedDirs){
  return byId(ts.filter(t=>t.phase==='before').flatMap(directions))||byId(ts.flatMap(directions))||null;
 }
 const meetingRowAttrs=e=>' class="row meeting-color-row" style="--meeting-tone:'+(meetingDirection(e)?.[2]||meetingNeutral)+'"';
-const evt=e=>'<div'+meetingRowAttrs(e)+'><span class="badge meeting-time nobr">'+h(e.time||'Весь день')+'</span><button type="button" class="open" data-a="event" data-id="'+h(e.id)+'"><strong>'+h(e.title)+'</strong><span class="muted">'+(S.tasks.filter(t=>active(t)&&t.event===e.id&&t.phase==='before').length)+' открытых задач подготовки</span></button></div>';
+const evt=e=>'<div'+meetingRowAttrs(e)+'><span class="badge meeting-time nobr">'+h(e.time||'Весь день')+'</span><button type="button" class="open" data-a="event" data-id="'+h(e.id)+'"><strong>'+h(e.title)+'</strong>'+(e.location?'<span class="muted meeting-location-text">'+h(e.location)+'</span>':'')+'<span class="muted">'+(S.tasks.filter(t=>active(t)&&t.event===e.id&&t.phase==='before').length)+' открытых задач подготовки</span></button></div>';
 const pendingDetails=x=>!!x?.needsDetailsAt;
 const pendingBadge=x=>pendingDetails(x)?badge('Нужно дополнить','amber'):'';
 const confirmDetails=()=>'<label class="wide record-reviewed"><span><input type="checkbox" name="details-reviewed"> Запись дополнена. Снять отметку</span></label>';
@@ -350,8 +350,14 @@ function meetingFormFields(e,prefix=''){
  const dirsPick=dirs.map(([k,n])=>'<label class="direction-choice"><input type="checkbox" name="'+prefix+'dirs" value="'+h(k)+'" '+((e?.dirs||[]).includes(k)?'checked':'')+'> '+h(n)+'</label>').join('');
  const proj=sel(prefix+'col',[['','Без проекта / процесса'],...S.cols.map(g=>[g.id,g.title])],e?.col);
  return fields(label('Дата',input(prefix+'date',e?.date||now,'date','required'))+label('Время',input(prefix+'time',e?.time||'10:00','time','required'))+
+ label('Место встречи',input(prefix+'location',e?.location,'text','maxlength="240" placeholder="Адрес, кабинет или ссылка"'),true)+
  label('Проект',proj,true)+label('Повестка или решение',memo(prefix+'note',e?.note),true))+
- '<fieldset class="record-directions"><legend>Направление встречи</legend>'+dirsPick+'</fieldset>';
+ '<fieldset class="record-directions"><legend>Направление встречи</legend>'+dirsPick+'</fieldset>'+
+ '<fieldset class="record-directions event-form-reminder"><legend>Задать напоминание</legend>'+
+ '<label class="inline"><span><input type="checkbox" name="'+prefix+'default-reminder" '+(e?.eventAlertOff?'':'checked')+'> За 15 минут до встречи</span></label>'+
+ label('Ещё одно напоминание · за сколько минут',input(prefix+'reminder-minutes','','number','min="1" max="10080" step="1" placeholder="Например, 60" aria-label="Своё напоминание, за сколько минут"'))+
+ '<p class="muted" data-event-form-reminder-error role="status" hidden></p>'+
+ (e?.eventReminders?.length?'<p class="muted">Уже заданные напоминания сохранятся. Их можно убрать в карточке встречи.</p>':'')+'</fieldset>';
 }
 const taskDrafts=new WeakMap();
 const draftSection=(title,body)=>'<section class="task-draft-section"><h3>'+title+'</h3>'+body+'</section>';
@@ -726,7 +732,8 @@ function meeting(e){
  const ts=S.tasks.filter(t=>t.event===e.id), direction=meetingDirection(e);
  const directionTag='<p class="meeting-direction-tag" style="--meeting-tone:'+(direction?.[2]||meetingNeutral)+'">'+h(direction?.[1]||'Без направления')+'</p>';
  const list=p=>ts.filter(t=>t.phase===p).map(t=>row(t)).join('')||empty(p==='before'?'Нет задач подготовки.':'Пока нет задач.');
- show(e.title,(e.source?'Яндекс / импорт':'Встреча')+' · '+fmt(e.date)+' · '+(e.time||'весь день'),directionTag+(e.source?'<p class="muted">'+h([e.calendar,e.location].filter(Boolean).join(' · '))+'</p>':'')+'<p class="code">'+h(e.note)+'</p>'+
+ show(e.title,(e.source?'Яндекс / импорт':'Встреча')+' · '+fmt(e.date)+' · '+(e.time||'весь день'),directionTag+(e.source&&e.calendar?'<p class="muted">'+h(e.calendar)+'</p>':'')+
+ (e.location?'<p class="meeting-location-text"><strong>Место встречи:</strong> '+h(e.location)+'</p>':'')+'<p class="code">'+h(e.note)+'</p>'+
  (e.moved?'<div class="note warn">Встреча перенесена. Проверьте подготовку: её крайний срок не изменился.</div>':'')+
  subsection('Подготовка',list('before')+actions(btn('event-task','＋ Подготовка',e.id)))+subsection('После встречи',list('after')+actions(btn('event-after','＋ Поручение',e.id)))+
  (ts.some(t=>!t.phase)?subsection('Связанные задачи',list('')):'')+eventReminderPanel(e)+
@@ -748,6 +755,29 @@ function confirmDeleteEvent(e){
 function editEvent(e){
  show(e?'Редактировать встречу':'Новая встреча','Личный календарь',form('event',e?.id||'',
  label('Название',input('title',e?.title,'text','required maxlength="240" data-focus'),true)+meetingFormFields(e)+actions(submit())));
+}
+function meetingFormAlarm(f,d,get,item,previous,prefix=''){
+ const checked=d.has(prefix+'default-reminder'),raw=get(prefix+'reminder-minutes'), nowMs=Date.now();
+ const custom=[...(previous?.eventReminders||[])];
+ const notice=f.querySelector(':not(fieldset[disabled]) > .event-form-reminder [data-event-form-reminder-error]')||f.querySelector('[data-event-form-reminder-error]');
+ function invalid(msg){
+  if(notice){notice.textContent=msg;notice.hidden=false}
+  f.elements.namedItem(prefix+'reminder-minutes')?.focus();say(msg);return false;
+ }
+ if(raw){
+  const n=Number(raw);
+  if(!Number.isInteger(n)||n<1||n>10080)return invalid('Укажи от 1 до 10 080 минут.');
+  if(n===15&&checked)return invalid('Напоминание за 15 минут уже включено.');
+  if(custom.length>=20)return invalid('У встречи уже 20 дополнительных напоминаний.');
+  if(custom.some(x=>x.minutes===n))return invalid('Такое напоминание уже есть.');
+  if(localDT(item.date,item.time)-n*60000<=nowMs)return invalid('Это время напоминания уже прошло. Укажи меньший интервал или другую дату встречи.');
+  custom.push({id:uid(),minutes:n,created:nowMs});
+ }
+ item.eventAlertOff=!checked;
+ item.eventReminders=custom;
+ if(checked&&previous?.eventAlertOff)item.remindSince=nowMs;
+ if(notice)notice.hidden=true;
+ return true;
 }
 function makeLinkedMeeting(s,d,col,assigned){
  if(!d.has('add-meeting'))return null;
@@ -834,7 +864,7 @@ document.addEventListener('submit',async ev=>{
   if(item.time){
    const minutes=Number(s('minutes')), start=localDT(item.date,item.time);
    if(!Number.isInteger(minutes)||minutes<1||minutes>10080)return say('Укажи от 1 до 10 080 минут.');
-   if(minutes===15)return say('Напоминание за 15 минут можно включить выше.');
+   if(minutes===15&&!item.eventAlertOff)return say('Напоминание за 15 минут уже включено.');
    if(start-minutes*60000<=created)return say('Выбранное время напоминания уже прошло.');
    if(entries.some(r=>r.minutes===minutes))return say('Такое напоминание уже есть.');
    next={id:uid(),minutes,created};
@@ -861,8 +891,9 @@ document.addEventListener('submit',async ev=>{
  if(d.has('add-meeting')&&(!s('linked-title')||!s('linked-date')||!s('linked-time')))return say('Заполни название, дату и время новой встречи.');
  if(s('record-mode')==='meeting'){
   const picked=d.getAll('meeting-dirs').filter(x=>dirs.some(dir=>dir[0]===x));
-  const item={id:uid(),title:s('title'),date:s('meeting-date'),time:s('meeting-time'),col:C(s('meeting-col'))?.id||'',dirs:picked,note:s('meeting-note'),remindSince:Date.now()};
+  const item={id:uid(),title:s('title'),date:s('meeting-date'),time:s('meeting-time'),col:C(s('meeting-col'))?.id||'',dirs:picked,note:s('meeting-note'),location:s('meeting-location'),remindSince:Date.now()};
   if(!item.date||!item.time)return say('Укажи дату и время встречи.');
+  if(!meetingFormAlarm(f,d,s,item,null,'meeting-'))return;
   S.events.push(item);finish();meeting(item);say('Встреча создана');return;
  }
  if(s('record-mode')==='project'){
@@ -963,7 +994,8 @@ document.addEventListener('submit',async ev=>{
  const old=E(id);
  if(id&&(!old||old.removed))return say('Встреча больше недоступна.');
  const changed=!old||old.date!==s('date')||old.time!==s('time');
- const item={id:id||uid(),title:s('title'),date:s('date'),time:s('time'),col:C(s('col'))?.id||'',dirs:ds,note:s('note'),moved:!!(old?.moved||(old&&changed)),remindSince:changed?Date.now():old.remindSince||0};
+ const item={id:id||uid(),title:s('title'),date:s('date'),time:s('time'),col:C(s('col'))?.id||'',dirs:ds,note:s('note'),location:s('location'),moved:!!(old?.moved||(old&&changed)),remindSince:changed?Date.now():old.remindSince||0};
+ if(!meetingFormAlarm(f,d,s,item,old))return;
  if(old)Object.assign(old,item);else S.events.push(item);
  finish();meeting(old||item);say('Встреча сохранена');return;
  }
@@ -1253,7 +1285,7 @@ const eventRuleLabel=n=>'За '+(n%1440===0?n/1440+' дн.':n%60===0?n/60+' ч.'
 function eventReminderRules(e){
  if(e.removed||e.deletedByUser||!e.date)return [];
  const rows=[], cutoff=e.remindSince||0;
- if(e.time&&!e.eventAlertOff)rows.push({id:'default',minutes:15,created:cutoff});
+ if(e.time&&!e.eventAlertOff&&!(e.eventReminders||[]).some(r=>r.minutes===15))rows.push({id:'default',minutes:15,created:cutoff});
  for(const r of e.eventReminders||[]){
   if(Number.isInteger(r.minutes)&&r.minutes>=1&&r.minutes<=10080&&e.time)rows.push({...r,created:Math.max(r.created||0,cutoff)});
   else if(r.date&&r.time)rows.push(r);
@@ -2494,6 +2526,7 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 @media(max-width:590px){.task-head-controls{grid-column:2;grid-row:1;align-self:start}}
 .task-head-controls .task-close{align-self:auto}
 .task-plan-help{display:flex;flex-wrap:wrap;column-gap:8px;align-items:center}.task-plan-help [hidden]{display:none}
+.meeting-location-text{overflow-wrap:anywhere}.event-form-reminder{margin-top:8px;display:grid;gap:4px}.event-form-reminder [data-event-form-reminder-error]{color:#a6232b}
 </style><script src="./calendar.js" defer></script>
 <style>
 /* Direction accents and semantic navigation icons */

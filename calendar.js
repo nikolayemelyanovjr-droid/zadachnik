@@ -35,7 +35,7 @@
  function overlaps(x,left,right){return x.start<=right&&x.end>=left}
  function yearMonth(d){return d.slice(0,7)}
  function description(item){
-  if(item.kind==='event')return 'Встреча · '+(item.obj.time||'Весь день');
+  if(item.kind==='event')return ['Встреча',item.obj.time||'Весь день',item.obj.location].filter(Boolean).join(' · ');
   return (statusNames[item.obj.status]||'Задача')+(item.obj.due?' · срок '+fmt(item.obj.due):' · без срока');
  }
  function dataItems(){
