@@ -357,7 +357,7 @@ const yaText='<ul><li>ПСТГУ ↔ «Работа ПСТГУ»</li><li>ПСТ�
 const yaForm='<form data-ya-form><label>Логин Яндекса<input name="login" required maxlength="254" autocomplete="username"></label>'+
  '<label>Пароль приложения «Календарь»<input name="password" type="password" required maxlength="128" autocomplete="off"></label>'+
  '<p class="muted"><a class="att-link" href="https://id.yandex.ru/security/app-passwords" target="_blank" rel="noopener noreferrer">Создать пароль приложения</a>. Выберите тип «Календарь». Основной пароль не вводите. До подключения мы только проверим доступ, пароль не сохраняется.</p>'+
- '<div class="sync-actions"><button type="submit" class="primary">Проверить календари</button></div><div data-ya-preview></div></form>';
+ '<div data-ya-choices></div><div class="sync-actions"><button type="submit" class="primary">Проверить календари</button></div><div data-ya-preview></div></form>';
 const yaBox=()=>ui.modal.querySelector('[data-ya-panel]');
 const yaStatus=(box,t)=>{const a=box.querySelector('[data-ya-status]');if(a)a.innerHTML=t;};
 function yaReport(report){
@@ -386,26 +386,55 @@ async function yaOpen(){
   '<p class="muted">Фоновый обмен запускается примерно раз в пять минут. После него встречи появятся и на телефоне с подключённой синхронизацией «Задачника».</p><div class="sync-actions">'+uiButton('ya-sync','Обновить сейчас',true)+uiButton('ya-off','Отключить Яндекс')+'</div>':yaForm;
 }
 const yaPreviewTokens=new WeakMap();
+function yaSelection(f){
+ const a=f.elements.namedItem('ya-uni'),b=f.elements.namedItem('ya-pstbi');
+ return a&&b?{uni:a.value,pstbi:b.value}:null;
+}
+function yaShowChoices(f,d){
+ const calendars=Array.isArray(d.calendars)?d.calendars:[];
+ const option=(x,selected)=>'<option value="'+escape(x.key)+'"'+(x.readOnly?' disabled':'')+
+  (x.key===selected&&!x.readOnly?' selected':'')+'>'+escape(x.name)+(x.readOnly?' (только просмотр)':'')+'</option>';
+ const body=calendars.length?'<p class="muted">Укажи, какой календарь Яндекса соответствует каждому направлению:</p>'+
+  Object.keys(yaNames).map(dir=>'<label>'+escape(dir==='uni'?'Календарь для ПСТГУ':'Календарь для ПСТБИ')+
+   '<select name="ya-'+dir+'" required><option value="">Выбрать календарь</option>'+
+   calendars.map(x=>option(x,d.choices?.[dir]?.selected)).join('')+'</select></label>').join(''):
+  '<p class="muted">Яндекс не показал ни одного календаря для этого аккаунта.</p>';
+ f.querySelector('[data-ya-choices]').innerHTML=body;
+}
 document.addEventListener('input',e=>{
  const f=e.target.closest('[data-ya-form]');
  if(!f||e.target.name==='ya-confirm')return;
  yaPreviewTokens.delete(f);f.querySelector('[data-ya-preview]').innerHTML='';
+ if(['login','password'].includes(e.target.name))f.querySelector('[data-ya-choices]').innerHTML='';
 });
 document.addEventListener('submit',async e=>{
  const f=e.target;
  if(!f.matches('[data-ya-form]'))return;
  e.preventDefault();
  const b=f.querySelector('button[type="submit"]');if(b.disabled)return;
- const box=yaBox(), vals=new FormData(f);b.disabled=true;yaStatus(box,'Проверяю доступ к двум календарям…');
+ const box=yaBox(), vals=new FormData(f), selection=yaSelection(f);
+ if(selection&&selection.uni===selection.pstbi){yaStatus(box,'Выберите два разных рабочих календаря.');return}
+ b.disabled=true;yaStatus(box,'Проверяю доступ к двум календарям…');
  f.querySelector('[data-ya-preview]').innerHTML='';yaPreviewTokens.delete(f);
- const d=await yaCall('preview',{login:vals.get('login'),password:vals.get('password')});
+ const request={login:vals.get('login'),password:vals.get('password'),...(selection?{selection}:{})};
+ const d=await yaCall('preview',request);
  b.disabled=false;if(!f.isConnected)return;
+ const latest=new FormData(f);
+ if(latest.get('login')!==request.login||latest.get('password')!==request.password||
+  JSON.stringify(yaSelection(f))!==JSON.stringify(selection)){
+  yaStatus(box,'Данные изменились. Нажмите «Проверить календари» снова.');return;
+ }
+ if(d.needsSelection){
+  yaShowChoices(f,d);
+  yaStatus(box,'Автоматически сопоставить календари не получилось. Выбери их из списка. Для обмена нужен доступ на редактирование.');
+  return;
+ }
  if(d.error){yaStatus(box,yaMsg(d));return}
  yaStatus(box,'Оба календаря найдены. Ещё ничего не перенесено.');
- yaPreviewTokens.set(f,d.pathCheck);
+ yaPreviewTokens.set(f,{pathCheck:d.pathCheck,selection});
  const counts=Object.entries(d.routes||{}).map(([k,x])=>{
   if(!Object.hasOwn(yaNames,k))return '';
-  const c=x.counts||{};return '<li><strong>'+yaNames[k]+'</strong>: из Яндекса '+(c.createLocal||0)+', в Яндекс '+(c.createRemote||0)+
+  const c=x.counts||{};return '<li><strong>'+escape(k==='uni'?'ПСТГУ':'ПСТБИ')+' ↔ '+escape(x.name||yaNames[k])+'</strong>: из Яндекса '+(c.createLocal||0)+', в Яндекс '+(c.createRemote||0)+
   ((c.possibleDuplicate||c.firstLinkReview)?', возможных дублей пропущено '+((c.possibleDuplicate||0)+(c.firstLinkReview||0)):'')+(x.unsupported?', неподдерживаемых событий '+Number(x.unsupported):'')+'</li>';
  }).join('');
  f.querySelector('[data-ya-preview]').innerHTML='<p>Первый обмен: с '+escape(d.from)+' по '+escape(d.toExclusive)+' (конечная дата не включена).</p><ul>'+counts+'</ul>'+
@@ -418,14 +447,14 @@ document.addEventListener('click',async e=>{
  if(mode==='ya-open'){await yaOpen();return}
  const box=yaBox();if(!box||a.disabled)return;
  if(mode==='ya-connect'){
-  const f=a.closest('form'), pathCheck=yaPreviewTokens.get(f);
-  if(!pathCheck||!f.elements.namedItem('ya-confirm')?.checked){yaStatus(box,'Подтвердите перенос встреч и хранение пароля приложения.');return}
+  const f=a.closest('form'), preview=yaPreviewTokens.get(f);
+  if(!preview?.pathCheck||!f.elements.namedItem('ya-confirm')?.checked){yaStatus(box,'Подтвердите перенос встреч и хранение пароля приложения.');return}
   a.disabled=true;yaStatus(box,'Подключаю оба календаря…');
-  const v=new FormData(f), d=await yaCall('connect',{login:v.get('login'),password:v.get('password'),pathCheck,confirm:true});
+  const v=new FormData(f), d=await yaCall('connect',{login:v.get('login'),password:v.get('password'),pathCheck:preview.pathCheck,...(preview.selection?{selection:preview.selection}:{}),confirm:true});
   f.elements.namedItem('password').value='';yaPreviewTokens.delete(f);
   if(!box.isConnected)return;
   f.querySelector('[data-ya-preview]').innerHTML='';
-  if(d.error){yaStatus(box,yaMsg(d));return}
+  if(d.error||d.needsSelection){yaStatus(box,yaMsg(d.needsSelection?{error:'confirm'}:d));return}
   await yaOpen();
   return;
  }
