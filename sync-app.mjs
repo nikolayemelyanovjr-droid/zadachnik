@@ -505,6 +505,10 @@ const crmErrors={
  too_large:'Карточка превышает допустимый размер. Откройте её в Битрикс24.',
  connected:'Воронка уже подключена. Раздел нужно обновить.',
  not_connected:'Воронка отключена. Подключите её снова.',
+ process_ambiguous:'В ПСТБИ несколько одноимённых процессов. Оставьте одному точное название, чтобы выбрать его без ошибки.',
+ process_missing:'Процесс «Работа с абитуриентами ПСТБИ» удалён или переименован. Восстановите его либо создайте процесс с этим именем в ПСТБИ.',
+ stage_unavailable:'В этой воронке не удалось однозначно определить стадию «Неразобранное».',
+ stage_inbox:'Сделка вернулась в «Неразобранное» или сменила стадию. Обновите список.',
  input:'Проверьте заполненные поля.',
  internal:'Не удалось выполнить запрос. Повторите позже.'
 };
@@ -530,7 +534,7 @@ const crmLoading=(root,s)=>{root.innerHTML='<div class="panel" role="status">'+e
 const crmStates=new WeakMap();
 function crmSetup(root){
  root.innerHTML='<section class="panel crm-stack"><h2>Подключить воронку сделок</h2>'+
- '<p class="muted">CRM только для просмотра. Рабочие записи запрашиваются напрямую из Битрикс24 и не сохраняются в задачах, резервных копиях или на устройстве. После подключения раздел доступен в вашем аккаунте «Задачника» на обоих устройствах.</p>'+
+ '<p class="muted">CRM только для просмотра. Список запрашивается из Битрикс24. При создании задачи сохраняется только название и ссылка на сделку, без контактов и истории общения. После подключения раздел доступен в вашем аккаунте «Задачника» на обоих устройствах.</p>'+
  '<form class="crm-stack" data-crm-form="connect" autocomplete="off">'+
  '<label>Новый входящий вебхук<input type="password" maxlength="240" required name="endpoint" autocomplete="new-password" spellcheck="false"></label>'+
  '<p class="muted">Используйте отдельный вебхук с правами CRM от учётной записи, которой разрешён только просмотр нужной воронки. Не вставляйте старый ключ.</p>'+
@@ -545,13 +549,25 @@ const crmLink=id=>/^\d{1,12}$/.test(String(id))?'https://b24.pstgu.ru/crm/deal/d
 const crmCaption=state=>(state.data.total===null?'Показано: '+state.data.items.length:'Найдено: '+state.data.total)+
  ' · обновлено в '+crmDate(state.at)+' (МСК)';
 const crmPager=({data,start})=>(start?crmBtn('previous','← Назад'):'<span></span>')+(data.next===null?'':crmBtn('next','Следующая →'));
+const crmNewStage=n=>/^неразобранн(?:ое|ые|ая)$/u.test(String(n||'').normalize('NFKC').trim().toLowerCase());
+const crmCanMake=(data,item)=>!!data.taskRule&&data.stages.some(s=>s.id===item.stageId&&!crmNewStage(s.name));
+const crmMakeButton=x=>'<button type="button" class="btn crm-fields-button" data-crm-action="make-task" data-crm-id="'+escape(x.id)+'">＋ Задача</button>';
+function crmRuleText(d){
+ if(!d)return '';
+ const result=(d.enabled?'Автозадачи включены.':'Автозадачи выключены.')+
+  (d.lastError?' '+crmMsg(d.lastError):'')+
+  (d.lastAt&&!d.lastError?' Последняя проверка: '+crmDate(d.lastAt)+' (МСК).':'');
+ return '<p>'+escape(result)+'</p><p class="muted">Первый звонок создаётся только для новых сделок в «Неразобранном», в процессе ПСТБИ.</p>'+
+ (d.enabled?crmBtn('task-disable','Выключить автозадачи'):d.inbox?crmBtn('task-enable','Включить автозадачи',true):'<p class="muted">Стадия «Неразобранное» не определена однозначно.</p>');
+}
 function crmRows(data){
  const names=new Map(data.stages.map(s=>[s.id,s.name]));
  return data.items.length?data.items.map(x=>{
   const id=escape(x.id);
   return '<article class="crm-row"><a class="crm-deal-link" data-crm-link="'+id+'" href="'+crmLink(x.id)+'" target="_blank" rel="noopener noreferrer">'+
    '<strong>'+escape(x.title||'Без названия')+'</strong><span class="muted">'+escape(['#'+x.id,names.get(x.stageId)||x.stageId,crmDate(x.updatedTime||x.createdTime)].filter(Boolean).join(' · '))+'</span></a>'+
-   '<button type="button" class="btn crm-fields-button" data-crm-action="detail" data-crm-id="'+id+'" aria-label="Поля сделки №'+id+'">Поля</button></article>';
+   '<div class="crm-row-actions">'+(crmCanMake(data,x)?crmMakeButton(x):'')+
+   '<button type="button" class="btn crm-fields-button" data-crm-action="detail" data-crm-id="'+id+'" aria-label="Поля сделки №'+id+'">Поля</button></div></article>';
  }).join(''):'<p>Записей нет.</p>';
 }
 function crmList(root,state){
@@ -563,6 +579,7 @@ function crmList(root,state){
  '<label>Стадия<select name="stage"><option value="">Все стадии</option>'+options+'</select></label><button class="btn" type="submit">Найти</button></form>'+
  '<p class="muted" data-crm-caption>'+escape(crmCaption(state))+'</p><div data-crm-notice role="status"></div>'+
  '<div class="crm-rows">'+crmRows(data)+'</div><div class="crm-top" data-crm-pager>'+crmPager(state)+'</div>'+
+ (data.taskRule?'<details><summary>Автозадачи ПСТБИ</summary><div data-crm-rule>'+crmRuleText(data.taskRule)+'</div><p role="status" data-crm-rule-error></p></details>':'')+
  '<details><summary>Настройки подключения</summary><p class="muted">Отключение удалит ключ из «Задачника». Записи в Битрикс24 не изменятся.</p>'+
  crmBtn('disconnect','Отключить CRM')+'</details></section>';
 }
@@ -572,20 +589,24 @@ function crmPatchList(root,state,prev){
  caption.textContent=crmCaption(state);
  const notice=root.querySelector('[data-crm-notice]');
  if(notice)notice.textContent='';
+ const ruleBox=root.querySelector('[data-crm-rule]');
+ if(ruleBox&&JSON.stringify(prev.taskRule)!==JSON.stringify(state.data.taskRule)&&!ruleBox.contains(document.activeElement))
+  ruleBox.innerHTML=crmRuleText(state.data.taskRule);
  if(prev.next!==state.data.next)pager.innerHTML=crmPager(state);
  if(JSON.stringify(prev.items)!==JSON.stringify(state.data.items)||JSON.stringify(prev.stages)!==JSON.stringify(state.data.stages)){
   const active=document.activeElement, key=active?.dataset.crmLink||active?.dataset.crmId;
   const attr=active?.dataset.crmLink?'data-crm-link':'data-crm-id';
+  const action=active?.dataset.crmAction;
   const restore=rows.contains(active)&&/^\d{1,12}$/.test(key||'');
   rows.innerHTML=crmRows(state.data);
-  if(restore)(rows.querySelector('['+attr+'="'+key+'"]')||root.querySelector('[data-crm-action=reload]'))?.focus({preventScroll:true});
+  if(restore)(rows.querySelector('['+attr+'="'+key+'"]'+(action?'[data-crm-action="'+action+'"]':''))||root.querySelector('[data-crm-action=reload]'))?.focus({preventScroll:true});
  }
 }
 function crmDetail(root,state,d){
  const value=v=>typeof v==='object'?JSON.stringify(v,null,2):String(v);
- const link=crmLink(d.id);
+ const link=crmLink(d.id),row=state.data.items.find(x=>x.id===d.id);
  root.innerHTML='<section class="panel crm-stack">'+
- '<div class="crm-top">'+crmBtn('back','← К списку')+'<a class="att-link" href="'+link+'" target="_blank" rel="noopener noreferrer">Открыть в Битрикс24 ↗</a></div>'+
+ '<div class="crm-top">'+crmBtn('back','← К списку')+(row&&crmCanMake(state.data,row)?crmMakeButton(row):'')+'<a class="att-link" href="'+link+'" target="_blank" rel="noopener noreferrer">Открыть в Битрикс24 ↗</a></div>'+
  '<div><div class="eyebrow">Карточка №'+d.id+'</div><h2>'+escape(d.title||'Без названия')+'</h2></div>'+
  '<dl class="crm-fields">'+d.fields.map(f=>'<div><dt>'+escape(f.label)+'</dt><dd>'+escape(state.data.stages.find(s=>f.key==='stageId'&&s.id===f.value)?.name||value(f.value))+'</dd></div>').join('')+
  '</dl><p class="muted">Здесь показаны заполненные поля карточки, доступные через API. История общения, связанные карточки и файлы открываются в Битрикс24.</p></section>';
@@ -622,6 +643,34 @@ async function crmMount(root){
  await crmRefresh(root,{stage:'',query:'',start:0});
 }
 window.zadachnikCrmMount=crmMount;
+const taskDrafts=new WeakMap();
+function crmTaskForm(x){
+ ui.show('Создать задачу','Работа с абитуриентами ПСТБИ',
+  '<form class="crm-stack" data-crm-task-form><p><a class="att-link" href="'+crmLink(x.id)+'" target="_blank" rel="noopener noreferrer">'+escape(x.title||'Сделка №'+x.id)+'</a></p>'+
+  '<label>Название задачи<input name="name" required maxlength="240" data-focus placeholder="Например, договориться о собеседовании"></label>'+
+  '<label>Описание<textarea name="note" rows="3" maxlength="1500"></textarea></label>'+
+  '<div class="fields"><label>Дедлайн (необязательно)<input type="date" name="due"></label><label>Время (МСК)<input type="time" name="time" value="18:00" required></label></div>'+
+  '<label>Приоритет<select name="priority"><option value="">Не задан</option><option value="high">Высокий</option><option value="medium">Средний</option><option value="low">Низкий</option></select></label>'+
+  '<button class="primary" type="submit">Создать задачу</button><p role="status" data-crm-task-message></p></form>');
+ taskDrafts.set(ui.modal.querySelector('[data-crm-task-form]'),{nonce:crypto.randomUUID(),id:x.id});
+}
+document.addEventListener('submit',async e=>{
+ const f=e.target;if(!f.matches('[data-crm-task-form]'))return;
+ e.preventDefault();
+ const b=f.querySelector('button[type=submit]'),msg=f.querySelector('[data-crm-task-message]');
+ if(b.disabled)return;
+ b.disabled=true;msg.textContent='Создаю задачу…';
+ const d=await crmCall('task-manual',{...Object.fromEntries(new FormData(f)),...taskDrafts.get(f)});
+ if(d.saved)queue(10);
+ if(!f.isConnected)return;
+ if(d.saved){
+  ui.modal.closest('dialog').close();
+  const n=crmRoot()?.querySelector('[data-crm-notice]');
+  if(n)n.textContent='Задача создана в процессе «Работа с абитуриентами ПСТБИ».';
+  return;
+ }
+ b.disabled=false;msg.textContent=crmMsg(d.error);
+});
 document.addEventListener('submit',async e=>{
  const f=e.target, action=f.dataset.crmForm;
  if(!action)return;
@@ -658,7 +707,25 @@ document.addEventListener('click',async e=>{
  const root=button.closest('[data-crm-root]');if(!root)return;
  const state=crmStates.get(root)||{},action=button.dataset.crmAction;
  if(action==='mount'){crmMount(root);return}
+ if(action==='make-task'){
+  const x=state.data?.items.find(i=>String(i.id)===button.dataset.crmId);
+  if(x&&crmCanMake(state.data,x))crmTaskForm(x);
+  return;
+ }
  if(state.busy)return;
+ if(['task-enable','task-disable'].includes(action)){
+  state.busy=true;button.disabled=true;
+  const notice=root.querySelector('[data-crm-rule-error]');notice.textContent='Сохраняю…';
+  const d=await crmCall(action,{confirm:true});
+  if(!root.isConnected||crmStates.get(root)!==state)return;
+  state.busy=false;button.disabled=false;
+  if(d.error){notice.textContent=crmMsg(d.error);return}
+  Object.assign(state.data.taskRule,d);
+  if(!d.enabled){state.data.taskRule.lastError=null;state.data.taskRule.lastAt=null;}
+  notice.textContent='';
+  root.querySelector('[data-crm-rule]').innerHTML=crmRuleText(state.data.taskRule);
+  return;
+ }
  if(action==='back'){state.detail=false;crmList(root,state);return}
  if(action==='disconnect'){
   if(!confirm('Отключить CRM и удалить сохранённый ключ? Данные в Битрикс24 не изменятся.'))return;
@@ -683,7 +750,7 @@ document.addEventListener('click',async e=>{
 const crmRefreshMs=60000;
 function crmAutoRefresh(force=false){
  const root=crmRoot(),state=crmStates.get(root);
- if(document.hidden||!navigator.onLine||!state?.data||state.busy||state.detail||state.start!==0)return;
+ if(document.hidden||ui.editing()||!navigator.onLine||!state?.data||state.busy||state.detail||state.start!==0)return;
  if(Date.now()-(state.attemptAt||state.at)<(force?5000:crmRefreshMs))return;
  void crmRefresh(root,{stage:state.stage,query:state.query,start:0},true);
 }
