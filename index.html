@@ -183,19 +183,39 @@ function todayMetric(label,short,count){
  return '<span class="today-metric" role="group" aria-label="'+h(label)+': '+count+'" title="'+h(label)+': '+count+'"><span class="metric-full" aria-hidden="true">'+h(label)+
  '</span><span class="metric-short" aria-hidden="true">'+h(short)+'</span><b aria-hidden="true">'+count+'</b></span>';
 }
+const todayAttentionLimit=6;
+const todayAttentionSort=()=>S.attentionSort==='priority'?'priority':'deadline';
+const attentionDue=t=>t.due?t.due+'T'+deadlineTime(t):'9999-99-99';
+function compareAttention(a,b,mode){
+ const delta=mode==='priority'?priorityScore(b)-priorityScore(a):0;
+ return delta||attentionDue(a).localeCompare(attentionDue(b))||a.title.localeCompare(b.title,'ru')||a.id.localeCompare(b.id);
+}
+function attentionPanel(sorted,visible,showDoing,sortMode){
+ const options=[['deadline','По дедлайну'],['priority','По приоритету']];
+ const toggle='<div class="attention-sort" role="group" aria-label="Сортировка задач, требующих внимания">'+
+ options.map(([key,label])=>'<button type="button" class="chip" data-a="attention-sort" data-id="'+key+'" aria-pressed="'+(key===sortMode)+'">'+label+'</button>').join('')+'</div>';
+ const actionsRow='<div class="attention-actions">'+toggle+
+ '<div class="attention-meta">'+(sorted.length?'<span class="muted attention-count">Показано '+visible.length+' из '+sorted.length+'</span>':'')+
+ btn('open-all','Весь список ↓','','ghost small-btn')+'</div></div>';
+ return panel('Требуют внимания сегодня',actionsRow+
+  '<div class="attention-items">'+(visible.length?visible.map(todayTaskRow).join(''):
+  empty(showDoing?'Нет задач со статусом «Взял в работу».':'Фильтр скрывает задачи со статусом «Взял в работу».'))+'</div>');
+}
 function mainToday(){
  const selected=selectedStatuses('today'), matches=t=>selected.includes(t.status);
- const list=S.tasks.filter(t=>active(t)&&matches(t)).sort(order), due=list.filter(t=>urgent(t)&&!pendingDetails(t));
+ const list=S.tasks.filter(t=>active(t)&&matches(t)).sort(order);
+ const sortMode=todayAttentionSort(), attention=list.filter(t=>t.status==='doing').sort((a,b)=>compareAttention(a,b,sortMode));
+ const shown=attention.slice(0,todayAttentionLimit), shownIds=new Set(shown.map(t=>t.id));
  const closed=S.tasks.filter(t=>!active(t)&&matches(t)).sort(activeOrder);
  const es=S.events.filter(e=>!e.removed&&!e.deletedByUser&&e.date===now).sort((a,b)=>a.time.localeCompare(b.time));
- const rest=list.filter(t=>!urgent(t)&&!pendingDetails(t));
- return hero(fmt(now,{weekday:'long',day:'numeric',month:'long'}),'Сегодня','Сначала то, что нельзя пропустить. Просрочка остаётся видимой, даже когда задача ждёт ответа.',
+ const rest=list.filter(t=>!urgent(t)&&!pendingDetails(t)&&!shownIds.has(t.id));
+ return hero(fmt(now,{weekday:'long',day:'numeric',month:'long'}),'Сегодня','В фокусе задачи, которые уже в работе. Остальные доступны в полном списке.', 
  '<div class="today-toolbar"><div class="metrics">'+
- todayMetric('Нужно сделать или проверить','Срочно',due.length)+todayMetric('Активные задачи','Задачи',list.length)+todayMetric('Встречи','Встречи',es.length)+
+ todayMetric('Взял в работу','В работе',attention.length)+todayMetric('Активные задачи','Задачи',list.length)+todayMetric('Встречи','Встречи',es.length)+
  '</div>'+renderStatusFilter('today')+'</div>')
- +quickQueue(matches)+'<div class="todaygrid"><div class="stack">'+panel('Требует внимания сегодня',due.map(todayTaskRow).join('')||empty('Нет срочных задач с выбранными статусами.'),btn('open-all','Весь список ↓','','ghost'))
+ +quickQueue(matches)+'<div class="todaygrid"><div class="stack">'+attentionPanel(attention,shown,selected.includes('doing'),sortMode)
  +panel('Все активные задачи','<details class="expand" id="expand-all" '+(expanded?'open':'')+'><summary>Раскрыть список по срочности · '+list.length+'</summary>'+
- (list.length?'<p class="muted">Сначала задачи из блока выше, затем будущие и без даты.</p>'+list.map(todayTaskRow).join(''):empty('Нет активных задач с выбранными статусами.'))+'</details>')+
+ (list.length?'<p class="muted">Здесь все активные задачи с выбранными статусами, по срочности.</p>'+list.map(todayTaskRow).join(''):empty('Нет активных задач с выбранными статусами.'))+'</details>')+
  (selected.some(k=>k==='done'||k==='failed')?panel('Выполненные и проваленные · за всё время',closed.map(t=>todayTaskRow(t)+'<div class="muted task-filter-closed-date">'+h(fmt(t.closed))+'</div>').join('')||empty('Нет задач с выбранными статусами.')):'')+
  '</div><div class="stack">'+panel('Встречи сегодня',es.map(evt).join('')||empty('На сегодня встреч нет.'),btn('new-event','＋ Встреча'))
  +panel('Дальше по срокам',rest.filter(t=>urgency(t)===5).slice(0,3).map(todayTaskRow).join('')||empty('Нет ближайших сроков.'))+'</div></div>';
@@ -799,6 +819,13 @@ document.addEventListener('click',async ev=>{
  switch(k){
  case 'nav':if(id==='work'){area='';colId=''}jump(id);break;
  case 'open-all':{const d=q('#expand-all');expanded=d.open=true;d.scrollIntoView({block:'start'});d.querySelector('summary').focus({preventScroll:true});break}
+ case 'attention-sort':
+  if(page==='today'&&['deadline','priority'].includes(id)&&id!==todayAttentionSort()){
+   S.attentionSort=id;
+   replaceLocalState(S);render();
+   q('#view [data-a="attention-sort"][data-id="'+id+'"]')?.focus({preventScroll:true});
+  }
+  break;
  case 'root':area='';colId='';jump('work');break;
  case 'area':area=id;colId='';jump('work');break;
  case 'col':if(c){if(!c.dirs.includes(area))area=c.dirs[0]||'';colId=id;if(modal.open)modal.close();jump('work')}break;
@@ -1997,7 +2024,7 @@ function normalizeBackup(raw){
  }));
  const orders=Object.fromEntries(Object.entries(s.layout?.orders||{}).filter(([k,a])=>/^[a-z-]+(?::.{1,500})?$/.test(k)&&Array.isArray(a)).slice(0,2000).map(([k,a])=>[k,a.slice(0,25000).map(ident)]));
  const statusFilters=Object.fromEntries(Object.entries(s.statusFilters||{}).filter(([k,a])=>(k==='today'||k.startsWith('col:'))&&Array.isArray(a)).slice(0,2000).map(([k,a])=>[k,a.filter(x=>statusKeys.includes(x))]));
- return {state:{tasks,cols,events,notes,directionInfo,layout:{mode:s.layout?.mode==='manual'?'manual':'urgent',orders},statusFilters},files:[...resMap.values()]};
+ return {state:{tasks,cols,events,notes,directionInfo,layout:{mode:s.layout?.mode==='manual'?'manual':'urgent',orders},statusFilters,attentionSort:s.attentionSort==='priority'?'priority':'deadline'},files:[...resMap.values()]};
 }
 async function prepareRestore(file){
  if(!file||backupBusy)return;
@@ -2527,6 +2554,7 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 .task-head-controls .task-close{align-self:auto}
 .task-plan-help{display:flex;flex-wrap:wrap;column-gap:8px;align-items:center}.task-plan-help [hidden]{display:none}
 .meeting-location-text{overflow-wrap:anywhere}.event-form-reminder{margin-top:8px;display:grid;gap:4px}.event-form-reminder [data-event-form-reminder-error]{color:#a6232b}
+.attention-actions,.attention-meta,.attention-sort{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.attention-actions{justify-content:space-between;margin:0 0 6px}.attention-sort .chip{min-height:32px;padding:4px 10px}.attention-count{font-size:12px}
 </style><script src="./calendar.js" defer></script>
 <style>
 /* Direction accents and semantic navigation icons */
