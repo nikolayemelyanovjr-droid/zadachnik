@@ -375,7 +375,7 @@ function meetingFormFields(e,prefix=''){
  '<fieldset class="record-directions"><legend>Направление встречи</legend>'+dirsPick+'</fieldset>'+
  '<fieldset class="record-directions event-form-reminder"><legend>Задать напоминание</legend>'+
  '<label class="inline"><span><input type="checkbox" name="'+prefix+'default-reminder" '+(e?.eventAlertOff?'':'checked')+'> За 15 минут до встречи</span></label>'+
- label('Ещё одно напоминание · за сколько минут',input(prefix+'reminder-minutes','','number','min="1" max="10080" step="1" placeholder="Например, 60" aria-label="Своё напоминание, за сколько минут"'))+
+ meetingReminderFields(prefix)+'<p class="muted">Дата и время не меняются при переносе встречи.</p>'+
  '<p class="muted" data-event-form-reminder-error role="status" hidden></p>'+
  (e?.eventReminders?.length?'<p class="muted">Уже заданные напоминания сохранятся. Их можно убрать в карточке встречи.</p>':'')+'</fieldset>';
 }
@@ -776,26 +776,45 @@ function editEvent(e){
  show(e?'Редактировать встречу':'Новая встреча','Личный календарь',form('event',e?.id||'',
  label('Название',input('title',e?.title,'text','required maxlength="240" data-focus'),true)+meetingFormFields(e)+actions(submit())));
 }
-function meetingFormAlarm(f,d,get,item,previous,prefix=''){
- const checked=d.has(prefix+'default-reminder'),raw=get(prefix+'reminder-minutes'), nowMs=Date.now();
- const custom=[...(previous?.eventReminders||[])];
- const notice=f.querySelector(':not(fieldset[disabled]) > .event-form-reminder [data-event-form-reminder-error]')||f.querySelector('[data-event-form-reminder-error]');
- function invalid(msg){
-  if(notice){notice.textContent=msg;notice.hidden=false}
-  f.elements.namedItem(prefix+'reminder-minutes')?.focus();say(msg);return false;
- }
+function meetingReminderFields(prefix='',hasTime=true){
+ return fields(label('Дата напоминания',input(prefix+'rem-date','','date'))+
+ label('Время напоминания',input(prefix+'rem-time','','time')))+
+ (hasTime?'<details class="task-draft-optional"><summary>Или задать интервал до встречи</summary>'+
+ label('За сколько минут',input(prefix+'reminder-minutes','','number','min="1" max="10080" step="1" placeholder="Например, 60"'))+'</details>':'');
+}
+function newMeetingReminder(item,entries,get,prefix=''){
+ const date=get(prefix+'rem-date'),time=get(prefix+'rem-time'),raw=get(prefix+'reminder-minutes'),created=Date.now();
+ if(!date&&!time&&!raw)return {};
+ const err=(error,field)=>({error,field:prefix+field});
+ const field=date||time?'rem-date':'reminder-minutes';
+ if(entries.length>=20)return err('У встречи уже 20 дополнительных напоминаний.',field);
+ if((date||time)&&raw)return err('Укажи либо дату и время, либо интервал до встречи.',field);
+ const start=item.time?localDT(item.date,item.time):NaN;
+ let at,rule;
  if(raw){
   const n=Number(raw);
-  if(!Number.isInteger(n)||n<1||n>10080)return invalid('Укажи от 1 до 10 080 минут.');
-  if(n===15&&checked)return invalid('Напоминание за 15 минут уже включено.');
-  if(custom.length>=20)return invalid('У встречи уже 20 дополнительных напоминаний.');
-  if(custom.some(x=>x.minutes===n))return invalid('Такое напоминание уже есть.');
-  if(localDT(item.date,item.time)-n*60000<=nowMs)return invalid('Это время напоминания уже прошло. Укажи меньший интервал или другую дату встречи.');
-  custom.push({id:uid(),minutes:n,created:nowMs});
+  if(!Number.isFinite(start)||!Number.isInteger(n)||n<1||n>10080)return err('Укажи от 1 до 10 080 минут.','reminder-minutes');
+  at=start-n*60000;rule={minutes:n};
+ }else{
+  if(!date||!time)return err('Укажи и дату, и время напоминания.',date?'rem-time':'rem-date');
+  at=localDT(date,time);rule={date,time};
  }
+ if(!Number.isFinite(at)||at<=created)return err('Укажи дату и время напоминания в будущем.',field);
+ if(!item.eventAlertOff&&at===start-15*60000)return err('На это время уже включено напоминание за 15 минут.',field);
+ if(entries.some(r=>at===(r.minutes?start-r.minutes*60000:localDT(r.date,r.time))))return err('На это время уже есть напоминание.',field);
+ return {rule:{id:uid(),...rule,created}};
+}
+function meetingFormAlarm(f,d,get,item,previous,prefix=''){
+ const checked=d.has(prefix+'default-reminder'),custom=[...(previous?.eventReminders||[])];
+ const notice=f.querySelector('[data-event-form-reminder-error]');
  item.eventAlertOff=!checked;
- item.eventReminders=custom;
- if(checked&&previous?.eventAlertOff)item.remindSince=nowMs;
+ const {error,field,rule}=newMeetingReminder(item,custom,get,prefix);
+ if(error){
+  if(notice){notice.textContent=error;notice.hidden=false}
+  f.elements.namedItem(field)?.focus();say(error);return false;
+ }
+ item.eventReminders=rule?[...custom,rule]:custom;
+ if(checked&&previous?.eventAlertOff)item.remindSince=Date.now();
  if(notice)notice.hidden=true;
  return true;
 }
@@ -885,23 +904,14 @@ document.addEventListener('submit',async ev=>{
  }
  if(k==='event-rem-add'){
   const item=E(id);if(!item||item.removed)return;
-  const entries=item.eventReminders||[],created=Date.now();
-  if(entries.length>=20)return say('У встречи может быть до 20 дополнительных напоминаний.');
-  let next;
-  if(item.time){
-   const minutes=Number(s('minutes')), start=localDT(item.date,item.time);
-   if(!Number.isInteger(minutes)||minutes<1||minutes>10080)return say('Укажи от 1 до 10 080 минут.');
-   if(minutes===15&&!item.eventAlertOff)return say('Напоминание за 15 минут уже включено.');
-   if(start-minutes*60000<=created)return say('Выбранное время напоминания уже прошло.');
-   if(entries.some(r=>r.minutes===minutes))return say('Такое напоминание уже есть.');
-   next={id:uid(),minutes,created};
-  }else{
-   const date=s('rem-date'),time=s('rem-time'),at=localDT(date,time);
-   if(!Number.isFinite(at)||at<=created)return say('Выбери будущую дату и время.');
-   if(entries.some(r=>r.date===date&&r.time===time))return say('Такое напоминание уже есть.');
-   next={id:uid(),date,time,created};
+  const entries=item.eventReminders||[],{error,field,rule}=newMeetingReminder(item,entries,s);
+  const notice=f.querySelector('[data-event-form-reminder-error]');
+  if(error||!rule){
+   const msg=error||'Укажи дату и время напоминания.';
+   notice.textContent=msg;notice.hidden=false;
+   f.elements.namedItem(field||'rem-date')?.focus();say(msg);return;
   }
-  item.eventReminders=[...entries,next];finish();openEventReminders(item);say('Напоминание добавлено');return;
+  item.eventReminders=[...entries,rule];finish();openEventReminders(item);say('Напоминание добавлено');return;
  }
  if(k==='delete-task'){
   if(!t)return;
@@ -1312,7 +1322,8 @@ const eventRuleLabel=n=>'За '+(n%1440===0?n/1440+' дн.':n%60===0?n/60+' ч.'
 function eventReminderRules(e){
  if(e.removed||e.deletedByUser||!e.date)return [];
  const rows=[], cutoff=e.remindSince||0;
- if(e.time&&!e.eventAlertOff&&!(e.eventReminders||[]).some(r=>r.minutes===15))rows.push({id:'default',minutes:15,created:cutoff});
+ const defaultAt=localDT(e.date,e.time)-15*60000;
+ if(e.time&&!e.eventAlertOff&&!(e.eventReminders||[]).some(r=>r.minutes===15||(r.date&&r.time&&localDT(r.date,r.time)===defaultAt)))rows.push({id:'default',minutes:15,created:cutoff});
  for(const r of e.eventReminders||[]){
   if(Number.isInteger(r.minutes)&&r.minutes>=1&&r.minutes<=10080&&e.time)rows.push({...r,created:Math.max(r.created||0,cutoff)});
   else if(r.date&&r.time)rows.push(r);
@@ -1334,8 +1345,7 @@ function eventReminderPanel(e){
   return '<div class="reminder-row"><div><strong>'+h(r.minutes?eventRuleLabel(r.minutes):'Своё напоминание')+'</strong>'+
    (x?'<div class="muted">'+h(timeText(x.at))+'</div>':'')+'</div><button type="button" class="ghost small-btn" data-a="event-rem-remove" data-id="'+h(e.id)+'" data-extra="'+h(r.id)+'" aria-label="Удалить напоминание">×</button></div>';
  }).join('');
- const custom=e.time?fields(label('За сколько минут',input('minutes','60','number','min="1" max="10080" step="1" required'))):
-  fields(label('Дата напоминания',input('rem-date',e.date,'date','required'))+label('Время напоминания',input('rem-time','09:00','time','required')));
+ const custom=meetingReminderFields('',!!e.time)+'<p class="muted event-reminder-error" data-event-form-reminder-error role="status" hidden></p>';
  const defaultTime=rules.find(x=>x.key==='e:'+e.id+':default'&&x.at>=x.created&&x.at>Date.now());
  const explanation=window.ZadachnikAndroid
   ?'<p class="muted">Для фоновых сигналов разреши уведомления Android. Для доставки ближе к указанному времени разреши также точные напоминания.</p>'+
@@ -2553,7 +2563,7 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 @media(max-width:590px){.task-head-controls{grid-column:2;grid-row:1;align-self:start}}
 .task-head-controls .task-close{align-self:auto}
 .task-plan-help{display:flex;flex-wrap:wrap;column-gap:8px;align-items:center}.task-plan-help [hidden]{display:none}
-.meeting-location-text{overflow-wrap:anywhere}.event-form-reminder{margin-top:8px;display:grid;gap:4px}.event-form-reminder [data-event-form-reminder-error]{color:#a6232b}
+.meeting-location-text{overflow-wrap:anywhere}.event-form-reminder{margin-top:8px;display:grid;gap:4px}[data-event-form-reminder-error]{color:#a6232b}
 .attention-actions,.attention-meta,.attention-sort{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.attention-actions{justify-content:space-between;margin:0 0 6px}.attention-sort .chip{min-height:32px;padding:4px 10px}.attention-count{font-size:12px}
 </style><script src="./calendar.js" defer></script>
 <style>
