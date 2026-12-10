@@ -757,7 +757,7 @@ function meeting(e){
  (e.moved?'<div class="note warn">Встреча перенесена. Проверьте подготовку: её крайний срок не изменился.</div>':'')+
  subsection('Подготовка',list('before')+actions(btn('event-task','＋ Подготовка',e.id)))+subsection('После встречи',list('after')+actions(btn('event-after','＋ Поручение',e.id)))+
  (ts.some(t=>!t.phase)?subsection('Связанные задачи',list('')):'')+eventReminderPanel(e)+
- actions((e.source?'':pencil('edit-event','Редактировать или перенести встречу',e.id))+trashEvent(e)+btn('export-meeting','Скачать .ics',e.id)));
+ actions((e.yandexReadOnly||(e.source&&!e.yandexDir)?'':pencil('edit-event','Редактировать или перенести встречу',e.id))+trashEvent(e)+btn('export-meeting','Скачать .ics',e.id)));
 }
 function trashEvent(e){
  return '<button type="button" class="btn pencil-btn task-trash" data-a="delete-event" data-id="'+h(e.id)+'" title="Удалить встречу" aria-label="Удалить встречу">'+
@@ -1033,6 +1033,14 @@ document.addEventListener('submit',async ev=>{
  const changed=!old||old.date!==s('date')||old.time!==s('time');
  const item={id:id||uid(),title:s('title'),date:s('date'),time:s('time'),col:C(s('col'))?.id||'',dirs:ds,note:s('note'),location:s('location'),moved:!!(old?.moved||(old&&changed)),remindSince:changed?Date.now():old.remindSince||0};
  if(!meetingFormAlarm(f,d,s,item,old))return;
+ if(old?.yandexReadOnly)return say('Эта встреча доступна только для просмотра.');
+ if(old?.yandexDir&&changed&&old.endDate){
+  const before=localDT(old.date,old.time||'00:00'),oldEnd=localDT(old.endDate,old.endTime||'00:00');
+  const span=oldEnd-before,after=localDT(item.date,item.time||'00:00');
+  if(Number.isFinite(span)&&span>0&&Number.isFinite(after)){
+   const end=new Date(after+span);item.endDate=iso(end);item.endTime=item.time?timePad(end.getHours())+':'+timePad(end.getMinutes()):'';
+  }
+ }
  if(old)Object.assign(old,item);else S.events.push(item);
  finish();meeting(old||item);say('Встреча сохранена');return;
  }
@@ -1747,7 +1755,7 @@ const mt=(v)=>String(v||'').trim();
 function calendarImportControls(){
  const imported=S.events.filter(e=>!e.removed&&!e.deletedByUser&&e.source).length;
  const status=syncText||(localKey?'Локальный помощник готов к загрузке.':'Можно загрузить .ics из Яндекс Календаря без входа.');
- return '<details class="panel cal-import" id="calendar-options"'+(calendarImportOpen?' open':'')+'><summary><span>Импорт календаря</span>'+badge('Импортировано: '+imported)+'</summary>'+
+ return '<div class="panel cal-import"><button type="button" class="btn" data-sync-action="ya-open">Яндекс Календарь · подключение</button></div>'+'<details class="panel cal-import" id="calendar-options"'+(calendarImportOpen?' open':'')+'><summary><span>Импорт календаря</span>'+badge('Импортировано: '+imported)+'</summary>'+
  '<p class="muted" id="calendar-status" role="status">'+h(status)+'</p>'+
  '<p class="muted">Укажи период для загрузки через CalDAV или раскрытия повторов из файла. Отдельные события в .ics импортируются целиком.</p>'+
  fields(label('С',input('sync-start',syncStart,'date','id="sync-start"'))+label('По включительно',input('sync-end',syncEnd,'date','id="sync-end"')))+

@@ -322,6 +322,125 @@ document.addEventListener('submit',async e=>{
   if(error)status('Не удалось изменить пароль.');else{recover=false;await onSession(session,'RECOVERY_DONE');openSyncDialog()}
  }
 });
+const yaNames={uni:'Работа ПСТГУ',pstbi:'Работа ПСТБИ'};
+const yaErrors={
+ auth:'Яндекс отклонил логин или пароль приложения. Проверьте их и попробуйте снова.',
+ forbidden:'Войдите в разрешённый аккаунт «Задачника» и подключите синхронизацию.',
+ calendar_not_unique:'В Яндексе должен быть ровно один календарь с таким названием и доступом на запись.',
+ network:'Нет связи с Яндексом. Записи не удалялись; попробуйте позже.',
+ calendar_http:'Яндекс не принял запрос к календарю. Проверьте доступ на запись.',
+ busy:'Обмен уже идёт. Повторите через минуту.',
+ not_connected:'Календари ещё не подключены.',
+ credentials:'Укажите логин Яндекса и отдельный пароль приложения «Календарь».',
+ already_connected:'Календари уже подключены.',
+ account_changed:'Ранее подключался другой аккаунт или набор календарей. Смена автоматически не выполняется.',
+ incomplete:'Не удалось завершить обмен. Повторите позже.',
+ confirm:'Календари изменились после предпросмотра. Проверьте их заново.',
+ too_large:'Слишком большой календарь для одного прохода.',
+ too_many:'Слишком много записей для одного прохода.'
+};
+const yaMsg=(x)=>escape((x?.direction?yaNames[x.direction]+': ':'')+(yaErrors[x?.error]||yaErrors.incomplete));
+async function yaCall(action,extra={}){
+ if(!owner||!client)return {error:'forbidden'};
+ const {data}=await client.auth.getSession();
+ if(!data.session?.access_token||data.session.user.id!==owner)return {error:'forbidden'};
+ try{
+  const res=await fetch(projectUrl+'/functions/v1/zadachnik-yandex',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',
+   headers:{apikey:publishableKey,Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},
+   body:JSON.stringify({action,...extra}),signal:AbortSignal.timeout(105000)});
+  return await res.json();
+ }catch{return {error:'incomplete'}}
+}
+const yaText='<ul><li>ПСТГУ ↔ «Работа ПСТГУ»</li><li>ПСТБИ ↔ «Работа ПСТБИ»</li></ul>'+
+ '<p class="muted">Передаются название, время начала и окончания, место и описание. Задачи и напоминания остаются в «Задачнике». Если у встречи несколько направлений или ни одного, она не экспортируется; при отсутствии выбранного направления учитывается проект.</p>'+
+ '<p class="muted">Удаления не передаются. Серии повторов пока пропускаются. События с приглашёнными участниками не редактируются в Яндексе из «Задачника».</p>';
+const yaForm='<form data-ya-form><label>Логин Яндекса<input name="login" required maxlength="254" autocomplete="username"></label>'+
+ '<label>Пароль приложения «Календарь»<input name="password" type="password" required maxlength="128" autocomplete="off"></label>'+
+ '<p class="muted"><a class="att-link" href="https://id.yandex.ru/security/app-passwords" target="_blank" rel="noopener noreferrer">Создать пароль приложения</a>. Выберите тип «Календарь». Основной пароль не вводите. До подключения мы только проверим доступ, пароль не сохраняется.</p>'+
+ '<div class="sync-actions"><button type="submit" class="primary">Проверить календари</button></div><div data-ya-preview></div></form>';
+const yaBox=()=>ui.modal.querySelector('[data-ya-panel]');
+const yaStatus=(box,t)=>{const a=box.querySelector('[data-ya-status]');if(a)a.innerHTML=t;};
+function yaReport(report){
+ if(report?.error)return '<p>'+yaMsg(report)+'</p>';
+ return Object.entries(report?.routes||{}).map(([dir,x])=>{
+  if(!Object.hasOwn(yaNames,dir))return '';
+  const n=Object.values(x.done||{}).reduce((a,b)=>a+b,0), attention=Object.values(x.attention||{}).reduce((a,b)=>a+b,0);
+  return '<p><strong>'+yaNames[dir]+'</strong>: '+(x.error?yaMsg(x):'изменений: '+n+(attention?' · требуют проверки: '+attention:'')+(x.unsupported?' · пропущено: '+x.unsupported:''))+'</p>';
+ }).join('');
+}
+async function yaOpen(){
+ ui.show('Яндекс Календарь','Двусторонний обмен','<section data-ya-panel>'+yaText+'<div role="status" data-ya-status></div><div data-ya-settings></div></section>');
+ const box=yaBox();
+ if(!owner){
+  yaStatus(box,'Сначала войдите в «Задачник» и подключите синхронизацию этого устройства.');
+  box.querySelector('[data-ya-settings]').innerHTML=uiButton('open','Открыть настройки синхронизации',true);
+  return;
+ }
+ yaStatus(box,'Проверяю состояние подключения…');
+ const d=await yaCall('status');
+ if(!box.isConnected)return;
+ if(d.error){yaStatus(box,yaMsg(d));return}
+ yaStatus(box,(d.enabled?'Календари подключены.':'Календари не подключены.')+yaReport(d.report));
+ box.querySelector('[data-ya-settings]').innerHTML=d.enabled?
+  '<p class="muted">Фоновый обмен запускается примерно раз в пять минут. После него встречи появятся и на телефоне с подключённой синхронизацией «Задачника».</p><div class="sync-actions">'+uiButton('ya-sync','Обновить сейчас',true)+uiButton('ya-off','Отключить Яндекс')+'</div>':yaForm;
+}
+const yaPreviewTokens=new WeakMap();
+document.addEventListener('input',e=>{
+ const f=e.target.closest('[data-ya-form]');
+ if(!f||e.target.name==='ya-confirm')return;
+ yaPreviewTokens.delete(f);f.querySelector('[data-ya-preview]').innerHTML='';
+});
+document.addEventListener('submit',async e=>{
+ const f=e.target;
+ if(!f.matches('[data-ya-form]'))return;
+ e.preventDefault();
+ const b=f.querySelector('button[type="submit"]');if(b.disabled)return;
+ const box=yaBox(), vals=new FormData(f);b.disabled=true;yaStatus(box,'Проверяю доступ к двум календарям…');
+ f.querySelector('[data-ya-preview]').innerHTML='';yaPreviewTokens.delete(f);
+ const d=await yaCall('preview',{login:vals.get('login'),password:vals.get('password')});
+ b.disabled=false;if(!f.isConnected)return;
+ if(d.error){yaStatus(box,yaMsg(d));return}
+ yaStatus(box,'Оба календаря найдены. Ещё ничего не перенесено.');
+ yaPreviewTokens.set(f,d.pathCheck);
+ const counts=Object.entries(d.routes||{}).map(([k,x])=>{
+  if(!Object.hasOwn(yaNames,k))return '';
+  const c=x.counts||{};return '<li><strong>'+yaNames[k]+'</strong>: из Яндекса '+(c.createLocal||0)+', в Яндекс '+(c.createRemote||0)+
+  ((c.possibleDuplicate||c.firstLinkReview)?', возможных дублей пропущено '+((c.possibleDuplicate||0)+(c.firstLinkReview||0)):'')+(x.unsupported?', неподдерживаемых событий '+Number(x.unsupported):'')+'</li>';
+ }).join('');
+ f.querySelector('[data-ya-preview]').innerHTML='<p>Первый обмен: с '+escape(d.from)+' по '+escape(d.toExclusive)+' (конечная дата не включена).</p><ul>'+counts+'</ul>'+
+  '<label><span><input type="checkbox" name="ya-confirm"> Согласен перенести встречи в оба рабочих календаря и хранить пароль приложения в защищённом хранилище для фонового обмена.</span></label>'+
+  uiButton('ya-connect','Подключить оба календаря',true);
+});
+document.addEventListener('click',async e=>{
+ const a=e.target.closest('[data-sync-action^="ya-"]');if(!a)return;
+ const mode=a.dataset.syncAction;
+ if(mode==='ya-open'){await yaOpen();return}
+ const box=yaBox();if(!box||a.disabled)return;
+ if(mode==='ya-connect'){
+  const f=a.closest('form'), pathCheck=yaPreviewTokens.get(f);
+  if(!pathCheck||!f.elements.namedItem('ya-confirm')?.checked){yaStatus(box,'Подтвердите перенос встреч и хранение пароля приложения.');return}
+  a.disabled=true;yaStatus(box,'Подключаю оба календаря…');
+  const v=new FormData(f), d=await yaCall('connect',{login:v.get('login'),password:v.get('password'),pathCheck,confirm:true});
+  f.elements.namedItem('password').value='';yaPreviewTokens.delete(f);
+  if(!box.isConnected)return;
+  f.querySelector('[data-ya-preview]').innerHTML='';
+  if(d.error){yaStatus(box,yaMsg(d));return}
+  await yaOpen();
+  return;
+ }
+ if(mode==='ya-off'&&!confirm('Отключить обмен с Яндексом? Существующие встречи останутся на обеих сторонах.'))return;
+ a.disabled=true;
+ yaStatus(box,mode==='ya-sync'?'Сверяю два рабочих календаря…':'Отключаю обмен…');
+ const d=await yaCall(mode==='ya-sync'?'sync':'disconnect');
+ if(!box.isConnected)return;
+ a.disabled=false;
+ if(mode==='ya-sync'){
+  yaStatus(box,d.error?yaMsg(d):'Проверка завершена.'+yaReport(d));
+  if(!d.error)queue(40);
+ }else if(d.error)yaStatus(box,yaMsg(d));
+ else await yaOpen();
+});
+
 if(ui){
  window.zadachnikFetchCloudFile=async id=>{
   if(!owner||!client||!attachID(id))return null;
