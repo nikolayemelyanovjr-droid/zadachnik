@@ -11,13 +11,9 @@
  const min=(a,b)=>a<b?a:b, max=(a,b)=>a>b?a:b;
  let mode='week', anchor='';
  function focusDate(){return anchor||now}
- function firstDir(obj,kind,eventDirs){
+ function firstDir(obj){
   const list=[...(Array.isArray(obj.dirs)?obj.dirs:[]),...(Array.isArray(C(obj.col)?.dirs)?C(obj.col).dirs:[])];
-  if(kind==='task'&&obj.event){const linked=E(obj.event);if(linked)list.push(...(Array.isArray(linked.dirs)?linked.dirs:[]),...(C(linked.col)?.dirs||[]))}
-  if(kind==='event'&&!list.length){
-   // Older imported items may inherit the direction from a linked preparation task.
-   list.push(...(eventDirs.get(obj.id)||[]));
-  }
+  if(obj.event){const linked=E(obj.event);if(linked)list.push(...(Array.isArray(linked.dirs)?linked.dirs:[]),...(C(linked.col)?.dirs||[]))}
   return list.map(id=>dirs.find(d=>d[0]===id)).find(Boolean)||null;
  }
  function taskStart(t){
@@ -45,7 +41,11 @@
  function dataItems(){
   const result=[], eventDirs=new Map();
   for(const t of S.tasks){
-   if(t.event){const linked=eventDirs.get(t.event)||[];for(const id of directions(t))if(!linked.includes(id))linked.push(id);eventDirs.set(t.event,linked)}
+   if(t.event){
+    const linked=eventDirs.get(t.event)||{prep:new Set(),all:new Set()};
+    for(const id of directions(t)){linked.all.add(id);if(t.phase==='before')linked.prep.add(id)}
+    eventDirs.set(t.event,linked);
+   }
    let dates=[];
    const due=dateOk(t.due)?t.due:'';
    const workStart=t.status==='doing'?taskStart(t):'';
@@ -62,10 +62,14 @@
     if(!dates.length&&dateOk(t.closed))dates.push([t.closed,t.closed]);
    }
    if(!dates.length)continue;
-   const dir=firstDir(t,'task');
+   const dir=firstDir(t);
    for(const [start,end] of dates)result.push({kind:'task',obj:t,start,end,dir});
   }
-  for(const e of S.events)if(!e.removed&&dateOk(e.date))result.push({kind:'event',obj:e,start:e.date,end:eventEnd(e),dir:firstDir(e,'event',eventDirs)});
+  for(const e of S.events)if(!e.removed&&dateOk(e.date)){
+   const linked=eventDirs.get(e.id);
+   const fromTasks=linked?[...linked.prep,...linked.all]:[];
+   result.push({kind:'event',obj:e,start:e.date,end:eventEnd(e),dir:meetingDirection(e,fromTasks)});
+  }
   return result.sort((a,b)=>a.start.localeCompare(b.start)||Number(b.start!==b.end)-Number(a.start!==a.end)||
    (a.obj.time||'').localeCompare(b.obj.time||'')||a.obj.title.localeCompare(b.obj.title,'ru'));
  }
@@ -140,9 +144,12 @@
    const records=new Set(inMonth.map(x=>x.kind+':'+x.obj.id)).size;
    const row=Array.from({length:weeks*7},(_,n)=>{
     const dd=step(begin,n), present=yearMonth(dd)===yearMonth(date);
-    const marks=present?[...new Set(inMonth.filter(x=>overlaps(x,dd,dd)).map(x=>x.dir?.[2]||'#98a5b8'))].slice(0,4):[];
+    const onDay=present?inMonth.filter(x=>overlaps(x,dd,dd)):[];
+    const colorsOf=kind=>[...new Set(onDay.filter(x=>x.kind===kind).map(x=>x.dir?.[2]||meetingNeutral))];
+    const event=colorsOf('event'), task=colorsOf('task');
+    const marks=[...task.slice(0,event.length?2:4).map(c=>['task',c]),...event.slice(0,task.length?2:4).map(c=>['event',c])];
     return '<span class="cal-mini-day'+(dd===now?' cal-mini-today':'')+'">'+(present?parse(dd).getDate():'')+
-      '<span class="cal-mini-dots">'+marks.map(c=>'<i style="--cal-color:'+c+'"></i>').join('')+'</span></span>';
+      '<span class="cal-mini-dots">'+marks.map(([kind,c])=>'<i class="cal-mini-'+kind+'" style="--cal-color:'+c+'"></i>').join('')+'</span></span>';
    }).join('');
    return '<button type="button" class="cal-mini" data-cal-month="'+date+'" aria-label="'+h(title+' '+y+' · событий и задач: '+records)+'">'+
     '<span class="cal-mini-head"><strong>'+title+'</strong>'+(records?'<span class="badge">'+records+'</span>':'')+'</span>'+
@@ -151,14 +158,15 @@
  }
  function dayDetail(d){
   const items=dataItems().filter(x=>overlaps(x,d,d));
-  const rows=items.map(x=>'<div class="row cal-agenda-row" style="'+colorAttr(x)+'">'+
+  const rows=items.map(x=>'<div class="row cal-agenda-row'+(x.kind==='event'?' cal-agenda-meeting':'')+'" style="'+colorAttr(x)+'">'+
    calendarButton(x.kind,x.obj,'open','<strong>'+h(x.obj.title)+'</strong><span class="muted">'+
     h(description(x)+' · '+(x.dir?.[1]||'Без направления'))+'</span>')+'</div>').join('');
   show(fmt(d,DAY_OPTIONS),'Календарь',rows||empty('На этот день ничего не запланировано.'));
  }
  function legend(){
   return '<div class="cal-key" aria-label="Цвета направлений">'+[...dirs.map(x=>[x[1],x[2]]),['Без направления','#98a5b8']].map(([n,c])=>
-   '<span style="--cal-color:'+c+'"><i aria-hidden="true"></i>'+h(n)+'</span>').join('')+'</div>';
+   '<span style="--cal-color:'+c+'"><i aria-hidden="true"></i>'+h(n)+'</span>').join('')+
+   '<span class="cal-key-meeting"><i aria-hidden="true"></i>Встреча</span></div>';
  }
  function periodText(d){
   if(mode==='week'){const w=monday(d);return fmt(w)+' — '+fmt(step(w,6))+' '+parse(step(w,6)).getFullYear()}
@@ -199,6 +207,12 @@
 .cal-date,.cal-more{border-radius:10px;font-size:12px;line-height:1;background:transparent;color:var(--sub);min-width:30px;min-height:27px}
 .cal-date[aria-current]{background:var(--blue);color:white;font-weight:720}
 .cal-event{display:flex;align-items:center;gap:5px;min-width:0;border-radius:5px;margin:1px 3px;padding:3px 6px;z-index:1;line-height:1.15;text-align:left;font-size:12px;color:#21374d;font-weight:650;border-left:3px solid var(--cal-color);height:22px;background:#edf2f7;background:color-mix(in srgb,var(--cal-color) 25%,#fff)}
+.cal-event.cal-meeting{border-bottom:2px dashed var(--cal-color)}
+.cal-agenda-row.cal-agenda-meeting{border-bottom:2px dashed var(--cal-color);background:color-mix(in srgb,var(--cal-color) 12%,#fff);border-radius:8px;margin-block:3px}
+.cal-key .cal-key-meeting i{width:14px;height:0;border-bottom:2px dashed var(--sub);border-radius:0;background:transparent}
+.meeting-color-row.row{border-bottom:2px dashed var(--meeting-tone);margin-block:4px;padding-inline:8px;background:color-mix(in srgb,var(--meeting-tone) 10%,#fff);border-radius:8px}
+.meeting-color-row .meeting-time,.meeting-direction-tag{background:#edf1f6;background:color-mix(in srgb,var(--meeting-tone) 28%,#fff);color:#21374d}
+.meeting-direction-tag{display:table;border-bottom:2px dashed var(--meeting-tone);padding:4px 9px;border-radius:8px;font-size:12px;font-weight:650;margin:4px 0 10px}
 .cal-event:hover,.cal-event:focus-visible{background:color-mix(in srgb,var(--cal-color) 49%,#fff)}
 .cal-event span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .cal-event .cal-time{font-weight:550;flex-shrink:0}.cal-event.cal-continues-from{border-left:0;border-radius:0 5px 5px 0;margin-left:0;padding-left:8px}.cal-event.cal-continues-to{margin-right:0;border-radius:5px 0 0 5px}.cal-event.cal-continues-from.cal-continues-to{border-radius:0}
@@ -209,7 +223,7 @@
 .cal-mini{padding:10px 8px;display:flex;flex-direction:column;gap:6px;text-align:left;min-width:0}.cal-mini:hover{background:#fff}
 .cal-mini-head{display:flex;align-items:center;justify-content:space-between;gap:5px;padding-inline:4px;min-height:24px}.cal-mini-grid{width:100%;text-align:center;row-gap:2px}
 .cal-mini-label{color:var(--sub);font-size:9px;font-weight:650}.cal-mini-day{font-size:11px;min-height:23px;line-height:16px}
-.cal-mini-today{background:#e1ebff;border-radius:6px;font-weight:700}.cal-mini-dots{display:flex;gap:1px;justify-content:center;min-height:4px}.cal-mini-dots i{width:3px;height:3px}
+.cal-mini-today{background:#e1ebff;border-radius:6px;font-weight:700}.cal-mini-dots{display:flex;gap:1px;justify-content:center;min-height:4px}.cal-mini-dots i{width:3px;height:3px}.cal-mini-dots i.cal-mini-event{width:6px;height:2px;border-radius:0;border-bottom:1px dashed var(--cal-color);background:transparent}
 @media (max-width:650px){.cal-toolbar{align-items:flex-start}.cal-grid{border-radius:11px}.cal-week-row{min-height:89px;grid-template-rows:30px repeat(var(--cal-lanes),21px) 21px}.cal-event{font-size:10px;margin:1px;padding:2px 3px;border-left-width:2px;height:18px}.cal-event .cal-time{display:none}.cal-cell{padding:2px}.cal-date{min-width:25px;min-height:24px}.cal-year{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}}
  `;
  document.head.append(style);
