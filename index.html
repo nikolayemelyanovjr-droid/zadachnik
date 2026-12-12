@@ -27,7 +27,7 @@ const statusNames={open:'Запланировано',doing:'Взял в рабо
 const statusColors={open:'blue',doing:'blue',moved:'amber',done:'green',failed:'red'};
 const statusKeys=Object.keys(statusNames);
 const todayDefaults=['open','doing','moved'];
-const logNames={created:'Создана',move:'Перенос',progress:'Ход работы',done:'Выполнена',failed:'Провалена',reopen:'Возвращена в работу',status:'Статус изменён',details:'Запись дополнена',deadline:'Дедлайн изменён',mark:'Отметка на сегодня'};
+const logNames={created:'Создана',move:'Перенос',progress:'Ход работы',done:'Выполнена',failed:'Провалена',reopen:'Возвращена в работу',status:'Статус изменён',details:'Запись дополнена',call:'Итог звонка',deadline:'Дедлайн изменён',mark:'Отметка на сегодня'};
 const record=(type,n,more={})=>({type,date:day(n),...more});
 const task=(id,title,more={})=>({id,title,dirs:[],col:'',event:'',phase:'',source:'',desc:'',status:'open',priority:false,must:'',plan:'',due:'',follow:'',progress:0,result:'',closed:'',history:[],...more});
 function seed(){return {cols:[],events:[],tasks:[],notes:[]}}
@@ -183,6 +183,106 @@ function todayMetric(label,short,count){
  return '<span class="today-metric" role="group" aria-label="'+h(label)+': '+count+'" title="'+h(label)+': '+count+'"><span class="metric-full" aria-hidden="true">'+h(label)+
  '</span><span class="metric-short" aria-hidden="true">'+h(short)+'</span><b aria-hidden="true">'+count+'</b></span>';
 }
+const crmOutcomes={no_answer:'Не дозвонился',interview:'Договорились о собеседовании',waiting:'Жду ответа',called:'Звонок состоялся'};
+function crmRef(t){
+ if(t?.source!=='bitrix-crm')return null;
+ const id=String(t.crmDealId||t.id.match(/^crm-auto-\d+-(\d+)$/)?.[1]||t.id.match(/^crm-manual-(\d+)-/)?.[1]||'');
+ if(!/^[1-9]\d{0,11}$/.test(id))return null;
+ const url='https://b24.pstgu.ru/crm/deal/details/'+id+'/';
+ const link=mList(t).find(x=>x.url===url);
+ return {id,url,title:link?.title||'Сделка №'+id,call:t.crmKind==='call'||t.id.startsWith('crm-auto-')};
+}
+function crmCalls(wait=false){
+ return S.tasks.filter(t=>active(t)&&crmRef(t)?.call&&(wait?(t.crmOutcome==='waiting'):(t.crmOutcome!=='waiting')))
+  .sort((a,b)=>(a.plan||'9999').localeCompare(b.plan||'9999')||attentionDue(a).localeCompare(attentionDue(b))||a.id.localeCompare(b.id));
+}
+let crmEntry='deals';
+const crmStageCache=new Map();
+const crmToday=()=>{
+ const calls=crmCalls(),waiting=crmCalls(true);
+ if(!calls.length&&!waiting.length)return '';
+ return '<div class="crm-today"><span><strong>CRM</strong> · Звонков в очереди: '+calls.length+(waiting.length?' · Ждут ответа: '+waiting.length:'')+
+ '</span>'+btn('crm-queue','К очереди звонков','','btn small-btn')+'</div>';
+};
+function crmCompactTask(t,stage=''){
+ const r=crmRef(t);if(!r)return '';
+ stage=stage||crmStageCache.get(r.id)||'';
+ return '<article class="crm-row crm-local-row"><div class="crm-summary"><a class="crm-deal-link" href="'+h(r.url)+'" target="_blank" rel="noopener noreferrer"><strong>'+h(r.title)+'</strong></a>'+
+ '<span class="muted">'+h([stage,t.title].filter(Boolean).join(' · '))+'</span><span class="muted">'+h([statusNames[t.status],t.plan?'День работы: '+fmt(t.plan):'',t.due?'Срок: '+fmt(t.due)+' · '+deadlineTime(t):'',active(t)&&t.follow?'Вернуться '+fmt(t.follow):''].filter(Boolean).join(' · '))+'</span></div>'+
+ '<div class="crm-row-actions">'+btn('task','Открыть задачу',t.id,'btn small-btn')+(active(t)&&r.call?btn('crm-outcome','Записать итог',t.id,'btn small-btn'):'')+'</div></article>';
+}
+function crmProjectTasks(scope,ts,match){
+ const linked=ts.filter(t=>match(t)&&crmRef(t)).sort(activeOrder), ordinary=ts.filter(t=>!crmRef(t));
+ return (linked.length?'<div class="crm-rows">'+linked.map(t=>crmCompactTask(t)).join('')+'</div>':'')+
+ (ordinary.some(match)?orderedGrid(scope,ordinary,projectTaskTile,activeOrder,match,'project-task-grid'):!linked.length?empty():'');
+}
+function crmCommit(next){
+ if(q('.shell').inert||!replaceLocalState(next))return false;
+ document.dispatchEvent(new Event('zadachnik-local-saved'));render();tick();return true;
+}
+function crmPlan(ids,value){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+ const selected=new Set(ids);let count=0;
+ const tasks=S.tasks.map(t=>{
+  if(!selected.has(t.id)||!active(t)||!crmRef(t)?.call||t.plan===value)return t;
+  count++;
+  return {...t,plan:value,planAuto:false,history:[...t.history,{type:'move',date:now,field:'plan',from:t.plan||'',to:value,note:'День работы назначен из очереди CRM.'}]};
+ });
+ return !count||crmCommit({...S,tasks});
+}
+function callOutcome(t){
+ if(!active(t)||!crmRef(t)?.call)return;
+ const r=crmRef(t);
+ show('Записать итог звонка',r.title,form('crm-outcome',t.id,
+ '<div class="crm-stack">'+label('Итог',sel('call-result',[['','Выберите итог'],...Object.entries(crmOutcomes)],'','required data-focus'))+
+ label('Заметка (необязательно)',memo('call-note','','maxlength="1000"'))+
+ label('Следующий шаг',sel('call-next',[['','Без новой записи'],['call','Задача: перезвонить'],['task','Другая задача'],['meeting','Встреча']],'','data-call-next'))+
+ '<p class="muted" data-call-tip></p>'+
+ '<div class="crm-stack" data-call-extra hidden>'+label('Название',input('call-title','','text','maxlength="240" disabled'))+
+ fields(label('Дата',input('call-date','','date','disabled'))+label('Время',input('call-time','18:00','time','disabled')))+
+ label('Место встречи (необязательно)',input('call-location','','text','maxlength="300" disabled'),true)+'</div>'+
+ '<p class="muted">Сохраняется только в «Задачнике». Если выбрана встреча, она может попасть в подключённый рабочий календарь по обычным правилам.</p>'+
+ actions(submit('Сохранить итог')+btn('task','Отмена',t.id,'ghost'))+'</div>'));
+ const f=md.querySelector('form[data-form="crm-outcome"]')||md.querySelector('form');
+ const result=f.elements['call-result'], next=f.elements['call-next'], title=f.elements['call-title'], date=f.elements['call-date'], time=f.elements['call-time'], location=f.elements['call-location'];
+ function update(){
+  const kind=next.value;f.querySelector('[data-call-extra]').hidden=!kind;
+  title.disabled=date.disabled=time.disabled=!kind;
+  title.required=date.required=time.required=!!kind;
+  location.disabled=kind!=='meeting';location.closest('label').hidden=kind!=='meeting';
+  f.querySelector('[data-call-tip]').textContent=kind?'Звонок будет отмечен выполненным. Будет создан только выбранный следующий шаг.':
+   ['waiting','no_answer'].includes(result.value)?'Звонок останется открытым. Для ожидания ответа можно назначить день возврата следующим шагом.':'Задача звонка будет отмечена выполненной.';
+ }
+ result.addEventListener('change',()=>{
+  next.value=result.value==='no_answer'?'call':result.value==='waiting'?'call':'';
+  title.value=next.value?'Перезвонить':'';date.value=next.value?step(now,1):'';update();
+ });
+ next.addEventListener('change',()=>{
+  title.value=next.value==='call'?'Перезвонить':next.value==='meeting'?'Собеседование':next.value==='task'?'Подготовить следующий шаг':'';
+  if(next.value&&!date.value)date.value=step(now,1);update();
+ });
+ update();
+}
+function saveCallOutcome(t,get){
+ const ref=crmRef(t), outcome=get('call-result'), kind=get('call-next'), title=get('call-title'), date=get('call-date'), time=get('call-time');
+ if(!ref?.call||!active(t)||!Object.hasOwn(crmOutcomes,outcome)||!['','call','task','meeting'].includes(kind))return;
+ if(kind&&(!title||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)))return say('Укажите название, дату и время следующего шага.');
+ const note=get('call-note').slice(0,1000), result=crmOutcomes[outcome]+(note?' · '+note:'');
+ const closed=!!kind||!['waiting','no_answer'].includes(outcome);
+ const event=kind==='meeting'?{id:uid(),title,date,time,col:C(t.col)?.id||'',dirs:directions(t),location:get('call-location').slice(0,300),
+  note:ref.url,remindSince:Date.now(),crmDealId:ref.id}:null;
+ const next=kind==='call'||kind==='task'?task(uid(),title,{source:'bitrix-crm',crmDealId:ref.id,crmKind:kind==='call'?'call':'task',
+  crmOutcome:kind==='call'&&outcome==='waiting'?'waiting':'',dirs:directions(t),col:C(t.col)?.id||'',due:date,duetime:time,
+  plan:date,planAuto:false,follow:outcome==='waiting'?date:'',priorityLevel:t.priorityLevel||'',priority:t.priority===true,
+  alertsAfter:Date.now(),media:[{id:'crm-link-'+ref.id,title:ref.title,url:ref.url}],history:[{type:'created',date:now,note:'Следующий шаг после звонка CRM'}]}):null;
+ const tasks=S.tasks.map(x=>x.id===t.id?{...x,crmDealId:ref.id,crmKind:'call',crmOutcome:outcome,result,...(closed?{status:'done',closed:now,previousProgress:t.progress,progress:100,follow:''}:{}),
+  history:[...x.history,{type:closed?'done':'call',date:now,note:result,...(closed?{to:100}:{})}]}:x);
+ if(next)tasks.push(next);
+ if(!crmCommit({...S,tasks,events:event?[...S.events,event]:S.events}))return say('Не удалось сохранить итог. Данные в форме остались.');
+ if(event)meeting(event);else taskView(T(next?.id||t.id));
+ say(event?'Итог и встреча сохранены':next?'Итог и следующая задача сохранены':'Итог звонка сохранён');
+}
+
 const todayAttentionLimit=6;
 const todayAttentionSort=()=>S.attentionSort==='priority'?'priority':'deadline';
 const attentionDue=t=>t.due?t.due+'T'+deadlineTime(t):'9999-99-99';
@@ -213,7 +313,7 @@ function mainToday(){
  '<div class="today-toolbar"><div class="metrics">'+
  todayMetric('Взял в работу','В работе',attention.length)+todayMetric('Активные задачи','Задачи',list.length)+todayMetric('Встречи','Встречи',es.length)+
  '</div>'+renderStatusFilter('today')+'</div>')
- +quickQueue(matches)+'<div class="todaygrid"><div class="stack">'+attentionPanel(attention,shown,selected.includes('doing'),sortMode)
+ +crmToday()+quickQueue(matches)+'<div class="todaygrid"><div class="stack">'+attentionPanel(attention,shown,selected.includes('doing'),sortMode)
  +panel('Все активные задачи','<details class="expand" id="expand-all" '+(expanded?'open':'')+'><summary>Раскрыть список по срочности · '+list.length+'</summary>'+
  (list.length?'<p class="muted">Здесь все активные задачи с выбранными статусами, по срочности.</p>'+list.map(todayTaskRow).join(''):empty('Нет активных задач с выбранными статусами.'))+'</details>')+
  (selected.some(k=>k==='done'||k==='failed')?panel('Выполненные и проваленные · за всё время',closed.map(t=>todayTaskRow(t)+'<div class="muted task-filter-closed-date">'+h(fmt(t.closed))+'</div>').join('')||empty('Нет задач с выбранными статусами.')):'')+
@@ -227,8 +327,8 @@ function workBody(){
  const all=S.tasks.filter(t=>t.col===c.id), open=all.filter(active), filterScope='col:'+c.id;
  const selected=selectedStatuses(filterScope), matches=t=>selected.includes(t.status);
  const result=S.notes?.filter(n=>n.col===c.id)||[];
- const content=panel('Активные задачи',orderedGrid('open:'+c.id,open,projectTaskTile,activeOrder,matches,'project-task-grid'),btn('new','＋ Задача',c.id))+
- panel('Завершённые и проваленные',orderedGrid('closed:'+c.id,all.filter(t=>!active(t)),projectTaskTile,activeOrder,matches,'project-task-grid'))+(result.length?panel('Вехи и результаты',result.map(n=>'<div class="row"><span class="badge">'+h(fmt(n.date))+'</span><span>'+h(n.note)+'</span></div>').join('')):'');
+ const content=panel('Активные задачи',crmProjectTasks('open:'+c.id,open,matches),btn('new','＋ Задача',c.id))+
+ panel('Завершённые и проваленные',crmProjectTasks('closed:'+c.id,all.filter(t=>!active(t)),matches))+(result.length?panel('Вехи и результаты',result.map(n=>'<div class="row"><span class="badge">'+h(fmt(n.date))+'</span><span>'+h(n.note)+'</span></div>').join('')):'');
  return compactSheet({type:'c',item:c,caption:kind(c),description:c.desc,labels:c.end?badge('До '+fmt(c.end))+(c.closed?badge('Завершён','green'):''):c.kind==='process'?badge('Без даты закрытия','blue'):'',edit:pendingDetails(c)?btn('edit-col','Дополнить',c.id):pencil('edit-col',c.kind==='process'?'Редактировать процесс':'Редактировать проект',c.id)})+
  '<div class="project-toolbar"><div class="project-actions">'+(c.kind==='project'&&!c.closed?btn('finish-col','Завершить проект',c.id):'')+btn('result','＋ Веха',c.id)+
  '</div>'+renderStatusFilter(filterScope)+'</div><div class="stack">'+content+'</div>';
@@ -296,7 +396,7 @@ function render(){
  const prevCrm=q('[data-crm-root]');
  if(page==='crm'){
   if(!prevCrm){
-   q('#view').innerHTML=hero('Битрикс24','CRM','Рабочая воронка и карточки заявок.')+'<div data-crm-root><p role="status">Открываю CRM…</p></div>';
+   q('#view').innerHTML='<h1 class="sr">CRM</h1><div data-crm-root><p role="status">Открываю CRM…</p></div>';
    const root=q('[data-crm-root]');
    if(window.zadachnikCrmMount)void window.zadachnikCrmMount(root);
    else setTimeout(()=>{if(root.isConnected&&!window.zadachnikCrmMount)root.textContent='Раздел не загрузился. Обновите эту вкладку.'},5000);
@@ -642,7 +742,8 @@ function taskView(t,{stay=false,editDesc=false}={}){
  const meta=(t.plan?'<span><b>День работы:</b> '+h(fmt(t.plan))+'</span>':'')+
  (active(t)&&t.follow?'<span><b>Вернуться за ответом:</b> '+h(fmt(t.follow)||'Дата не задана')+'</span>':'')+
  (e?'<span><b>Встреча:</b> '+btn('event',e.title+' · '+fmt(e.date),e.id,'link')+(t.phase==='before'?' · подготовка':t.phase==='after'?' · поручение':'')+'</span>':'');
- show(t.title,'Карточка задачи',main+status+closing+(meta?'<div class="task-meta">'+meta+'</div>':'')+
+ const call=crmRef(t)?.call&&open?'<div class="crm-task-outcome">'+(t.crmOutcome?'<span class="muted">'+h(t.result||crmOutcomes[t.crmOutcome])+'</span>':'')+btn('crm-outcome','Записать итог',t.id,'primary')+'</div>':'';
+ show(t.title,'Карточка задачи',main+status+closing+call+(meta?'<div class="task-meta">'+meta+'</div>':'')+
  actions((open?pencil('edit','Редактировать задачу',t.id):'')+trashTask(t)+(open&&t.status==='moved'?btn('move','Уточнить перенос',t.id,'ghost'):''))+
  '<div class="task-secondary">'+reminderPanel(t)+'<details class="task-history"><summary>История · '+t.history.length+'</summary>'+
  (t.history.length?'<ul class="history">'+t.history.slice().reverse().map(x=>historyItem(x)).join('')+'</ul>':'<div class="muted">Действия по задаче появятся здесь.</div>')+'</details></div>',{taskHead:head,taskId:t.id,stay});
@@ -848,6 +949,8 @@ document.addEventListener('click',async ev=>{
  const {a:k,id}=b.dataset;const t=T(id),c=C(id),e=E(id);
  switch(k){
  case 'nav':if(id==='work'){area='';colId=''}jump(id);break;
+ case 'crm-queue':crmEntry='calls';jump('crm');break;
+ case 'crm-outcome':if(t)callOutcome(t);break;
  case 'open-all':{const d=q('#expand-all');expanded=d.open=true;d.scrollIntoView({block:'start'});d.querySelector('summary').focus({preventScroll:true});break}
  case 'attention-sort':
   if(page==='today'&&['deadline','priority'].includes(id)&&id!==todayAttentionSort()){
@@ -891,7 +994,7 @@ document.addEventListener('click',async ev=>{
   const loading=md.querySelector('[role="status"]');
   let timer;
   try{
-   const module=await Promise.race([import('./sync-app.mjs?v=2026-12-10-12'),
+   const module=await Promise.race([import('./sync-app.mjs?v=2026-12-12-13'),
     new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),6500)})]);
    if(modal.open&&loading?.isConnected)await module.openYandexConnection();
   }catch{
@@ -917,6 +1020,7 @@ document.addEventListener('submit',async ev=>{
  const ds=d.getAll('dirs').filter(x=>dirs.some(dir=>dir[0]===x));const e=E(s('event'));
  if(['new','edit','col','event'].includes(k)&&!s('title'))return say('Укажите название.');
  if(['move','failed','result','close-col'].includes(k)&&!s('note'))return say('Добавьте короткое пояснение.');
+ if(k==='crm-outcome'){saveCallOutcome(t,s);return}
  if(k==='delete-event'){
   const old=E(id);if(!old||old.removed)return;
   // Imported occurrences keep only the sync/import identity so refreshing the same source cannot revive them.
@@ -1409,19 +1513,30 @@ function alertSummary(){
 function alertsPage(){
  const nowMs=Date.now();
  const future=allAlerts(nowMs).filter(x=>x.at>nowMs&&x.at>=x.created).sort((a,b)=>a.at-b.at);
- const rows=alertList().slice().sort((a,b)=>Number(a.read)-Number(b.read)||b.at-a.at).map(x=>'<div class="row '+(x.read?'alert-read':'')+'"><div class="grow"><div class="muted">'+h(timeText(x.at))+'</div>'+(x.kind==='event'&&E(x.id)?btn('event',E(x.id).title,x.id,'link'):x.kind!=='event'&&T(x.id)?btn('task',T(x.id).title,x.id,'link'):'<strong>'+h(x.title)+'</strong>')+'<div>'+h(x.why)+'</div></div>'+
+ const rows=alertList().slice().sort((a,b)=>Number(a.read)-Number(b.read)||b.at-a.at).map(x=>'<div class="row '+(x.read?'alert-read':'')+'"><div class="grow"><div class="muted">'+h(timeText(x.at))+'</div>'+(x.kind==='crm'?btn('crm-queue',x.title,'','link'):x.kind==='event'&&E(x.id)?btn('event',E(x.id).title,x.id,'link'):x.kind!=='event'&&T(x.id)?btn('task',T(x.id).title,x.id,'link'):'<strong>'+h(x.title)+'</strong>')+'<div>'+h(x.why)+'</div></div>'+
  (!x.read?btn('read-alert','Прочитано',x.key,'ghost'):'')+'</div>').join('');
  return hero('Локальные сигналы','Уведомления','Напоминания проверяются открытой страницей. Закрытый HTML не отправляет уведомления.')+
  '<div class="stack">'+  panel('История сигналов',rows||empty('Пока ни одного сигнала.'),rows?btn('read-all','Прочитать все'):'')+
- panel('Ближайшие сигналы',future.slice(0,30).map(x=>'<div class="row"><span class="badge">'+h(timeText(x.at))+'</span><div>'+btn(x.kind,x.item.title,x.item.id,'link')+'<div class="muted">'+h(x.why)+'</div></div></div>').join('')||empty('Нет будущих сигналов.'))+
+ panel('Ближайшие сигналы',future.slice(0,30).map(x=>'<div class="row"><span class="badge">'+h(timeText(x.at))+'</span><div>'+btn(x.kind==='crm'?'crm-queue':x.kind,x.item.title,x.item.id,'link')+'<div class="muted">'+h(x.why)+'</div></div></div>').join('')||empty('Нет будущих сигналов.'))+
  panel('Проверить уведомления','<div class="note">Сигнал всегда появляется здесь. Системное окно доступно, только если браузер поддерживает уведомления и вы дали разрешение.</div>'+actions(btn('test-alert','Проверить сигнал')+btn('browser-alerts','Разрешить системные уведомления')+(window.ZadachnikAndroid?btn('exact-alerts','Точные напоминания'):'') ))+'</div>';
 }
 function tellSystem(title,body){
  try{if(globalThis.Notification?.permission==='granted')new Notification(title,{body})}catch{}
 }
 function allAlerts(n){
- return [...S.tasks.flatMap(t=>slots(t,n).map(x=>({...x,kind:'task',item:t}))),
-  ...S.events.flatMap(e=>eventReminderRules(e).map(x=>({...x,key:x.key+':'+x.at,kind:'event',item:e})))];
+ const rows=[], groups=new Map();
+ for(const t of S.tasks)for(const x of slots(t,n)){
+  const entry={...x,kind:'task',item:t};
+  if(x.key.startsWith('d:')&&crmRef(t)?.call&&x.at>=x.created){
+   const key='crm-batch:'+x.at+':'+x.deadline;
+   if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(entry);
+  }else rows.push(entry);
+ }
+ for(const [key,g] of groups)if(g.length>1){
+  rows.push({...g[0],key,kind:'crm',item:{id:'',title:'CRM · Звонков: '+g.length},previous:g.map(x=>x.key)});
+ }else rows.push(g[0]);
+ return [...rows,...S.events.flatMap(e=>eventReminderRules(e).map(x=>({...x,key:x.key+':'+x.at,kind:'event',item:e})))];
 }
 function scan(n=Date.now()){
  if(alertsRunning)return;
@@ -1430,7 +1545,9 @@ function scan(n=Date.now()){
  const seen=alertsSeen(), received=[];
  for(const x of allAlerts(n)){
   if(x.at>n||x.at<x.created||n-x.at>24*3600000||seen[x.key]||(x.deadline&&n>=x.deadline))continue;
-  seen[x.key]=n;received.push({key:x.key,id:x.item.id,kind:x.kind,title:x.item.title,why:x.why,at:x.at,read:false});
+  if(x.previous&&x.previous.every(key=>seen[key]))continue;
+  seen[x.key]=n;for(const key of x.previous||[])seen[key]=n;
+  received.push({key:x.key,id:x.item.id,kind:x.kind,title:x.item.title,why:x.why,at:x.at,read:false});
  }
  if(received.length){
   alertList().push(...received);if(S.alerts.length>150)S.alerts=S.alerts.slice(-150);
@@ -1636,6 +1753,7 @@ bellWrap.addEventListener('click',e=>{
  hideBell(true);const rec=alertList().find(x=>x.key===item.dataset.id);
  if(!rec)return;
  rec.read=true;finish();
+ if(rec.kind==='crm'){crmEntry='calls';jump('crm');return}
  const eventRec=rec.kind==='event'?E(rec.id):null, taskRec=rec.kind!=='event'?T(rec.id):null;
  if(eventRec&&!eventRec.removed)meeting(eventRec);else if(taskRec)taskView(taskRec);else jump('alerts');
 });
@@ -2045,6 +2163,8 @@ function normalizeBackup(raw){
  const cols=list(s.cols).map(x=>{obj(x);return {id:ident(x.id),kind:x.kind==='process'?'process':'project',title:str(x.title,240),desc:str(x.desc),dirs:ids(x.dirs),end:day(x.end),closed:day(x.closed),media:media(x.media),needsDetailsAt:number(x.needsDetailsAt,1e15)}});
  const tasks=list(s.tasks).map(x=>{
   obj(x);return task(ident(x.id),str(x.title,240),{...fields(x,['desc','result','moveReason']),col:ident(x.col),event:ident(x.event),
+   source:x.source==='bitrix-crm'?'bitrix-crm':'',crmDealId:/^[1-9]\d{0,11}$/.test(String(x.crmDealId||''))?String(x.crmDealId):'',
+   crmKind:['call','task'].includes(x.crmKind)?x.crmKind:'',crmOutcome:Object.hasOwn(crmOutcomes,x.crmOutcome)?x.crmOutcome:'',
    phase:['before','after'].includes(x.phase)?x.phase:'',startedAt:day(x.startedAt),dirs:ids(x.dirs),status:statusKeys.includes(x.status)?x.status:'open',
    due:day(x.due),duetime:time(x.duetime)||'18:00',plan:day(x.plan),follow:day(x.follow),closed:day(x.closed),must:day(x.must),priority:taskPriority(x)==='high',priorityLevel:taskPriority(x),
    ...(typeof x.planAuto==='boolean'?{planAuto:x.planAuto}:{}),
@@ -2119,9 +2239,11 @@ function startWorkspace(){
  render();tick();setInterval(()=>{if(!q('.shell').inert)tick()},5000);startCalendar();document.dispatchEvent(new Event('zadachnik-workspace-ready'));
 }
 window.zadachnikSyncHooks={
- current:()=>S, canWrite:()=>!q('.shell').inert,
+ current:()=>S,
+ crm:{stages:rows=>{if(!rows.length)return crmStageCache.clear();for(const [id,title] of rows)crmStageCache.set(id,title);while(crmStageCache.size>1000)crmStageCache.delete(crmStageCache.keys().next().value)},ref:crmRef,calls:crmCalls,taskRow:crmCompactTask,plan:crmPlan,today:()=>now,consumeEntry:()=>{const v=crmEntry;crmEntry='deals';return v;}},
+ canWrite:()=>!q('.shell').inert,
  editing:()=>modal.open, modal:md, show,
- apply:next=>{if(q('.shell').inert)return false;const ok=replaceLocalState(next);if(ok)render();return ok},
+ apply:next=>{if(q('.shell').inert)return false;const ok=replaceLocalState(next);if(ok){render();document.dispatchEvent(new Event('zadachnik-crm-workspace-updated'))}return ok},
  getFile:id=>dbAction('readonly',s=>s.get(id)),
  putFile:(id,blob)=>dbAction('readwrite',s=>s.put(blob,id))
 };
@@ -2689,6 +2811,15 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 .task-tile-check>i{display:grid;place-items:center;width:11px;height:11px;border:1px solid #7f97ad;border-radius:3px;margin-top:2px;color:#22674a;font-size:9px;font-weight:800;font-style:normal;line-height:1}
 .task-tile-check.is-done>i{background:#e5f4ec;border-color:#629a80}
 .task-tile-check.is-done>span{color:#4b6a61}
+
+.crm-today{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px;padding:8px 12px;border:1px solid var(--line);border-radius:14px;background:#edf5ffb3}
+.crm-mode,.crm-queue-tools,.crm-task-outcome{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.crm-task-outcome{margin-top:12px}
+.crm-summary,.crm-linked{display:grid;min-width:0;gap:3px;overflow-wrap:anywhere}.crm-linked{grid-column:1/-1}.crm-linked .crm-row-actions{justify-content:flex-start}
+.crm-queue-item{display:grid;grid-template-columns:26px minmax(0,1fr);align-items:start;gap:4px}.crm-queue-item>label{padding-top:12px}.crm-queue-item input[type=checkbox]{width:19px;height:19px;margin:0}
+.crm-queue-item .crm-row{margin:0}.crm-workday{display:flex;gap:7px;align-items:end;flex-wrap:wrap}.crm-workday input{width:auto}.crm-compact{gap:7px;padding:10px 12px}.crm-compact h2{font-size:clamp(16px,3vw,20px)}
+[data-call-extra][hidden],[data-crm-notice]:empty{display:none}
+@media(max-width:600px){.crm-compact .crm-row{gap:5px;padding:8px}.crm-compact .crm-row-actions,.crm-local-row .crm-row-actions{justify-content:flex-start}.crm-queue-item>label{padding-top:9px}.crm-workday label{max-width:100%}}
+
 .crm-stack{display:grid;gap:12px}.crm-stack h2,.crm-stack p{margin:0;overflow-wrap:anywhere}
 .crm-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .crm-filter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:9px;align-items:end}
@@ -2696,4 +2827,4 @@ search.addEventListener('focusout',e=>{if(e.relatedTarget&&!search.contains(e.re
 .crm-rows{display:grid;gap:5px}.crm-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;text-align:left;border:1px solid var(--line);border-radius:11px;background:var(--glass);overflow-wrap:anywhere}.crm-deal-link{display:grid;gap:2px;padding:10px;color:inherit;text-decoration:none;border-radius:11px}.crm-deal-link:hover strong{text-decoration:underline}.crm-fields-button{margin-right:8px}.crm-row-actions{display:flex;gap:6px;align-items:center}.crm-row-actions .btn{font-size:12px;padding:5px 8px}@media(max-width:470px){.crm-row-actions{flex-direction:column;align-items:flex-end}.crm-row-actions .btn{margin-right:6px}}
 .crm-fields{display:grid;gap:8px;margin:0}.crm-fields>div{border-bottom:1px solid var(--line);padding:5px 0}.crm-fields dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.crm-fields dt{color:var(--sub);font-size:12px}
 @media(max-width:590px){.shell .side nav{grid-template-columns:repeat(6,minmax(0,1fr))}.crm-filter{grid-template-columns:minmax(0,1fr)}.crm-filter .btn{justify-self:start}}
-</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs?v=2026-12-10-12" type="module"></script></body></html>
+</style><script src="./mobile.js" defer></script><script src="./supabase-v2.120.0.js" defer></script><script src="./sync-app.mjs?v=2026-12-12-13" type="module"></script></body></html>
