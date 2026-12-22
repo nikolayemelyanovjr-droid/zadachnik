@@ -547,7 +547,21 @@ function crmTaskIndex(){
  for(const tasks of byDeal.values())tasks.sort((a,b)=>Number(crmIsOpen(b))-Number(crmIsOpen(a))||(a.plan||a.due||'9999').localeCompare(b.plan||b.due||'9999'));
  return byDeal;
 }
+function crmQueueSummary(selected){
+ const calls=ui.crm.calls(), waits=ui.crm.calls(true), due=ui.crm.dueRows();
+ const overdue=due.filter(x=>x.date<ui.crm.today()).length;
+ return 'Открытые звонки: '+calls.length+' · Ждут ответа: '+waits.length+' · Нужно сегодня: '+due.length+' (просрочено: '+overdue+') · Выбрано: '+selected.size;
+}
+function crmWeeklyMarkup(){
+ const {from,to,attempts,conversations,interviews}=ui.crm.weekly();
+ const fmt=d=>d.split('-').reverse().join('.');
+ return '<h3>Записанные итоги недели · '+escape(fmt(from)+'–'+fmt(to))+'</h3>'+
+ '<p><strong>Попытки дозвона: '+attempts+' · Состоявшиеся разговоры: '+conversations+' · Собеседования с записанной встречей: '+interviews+'</strong></p>'+
+ '<p class="muted">Считаются сохранённые итоги, а не люди. Разговоры и собеседования могут входить в число попыток. Для собеседования нужен сохранённый итог, связанный со встречей.</p>';
+}
 const crmOpenButton=(t,label='Открыть задачу')=>'<button type="button" class="btn small-btn" data-a="task" data-id="'+escape(t.id)+'">'+escape(label)+'</button>';
+const crmUpcoming=(events=[])=>events.map(e=>'<div class="crm-linked crm-meeting"><span>'+escape(['Запланированная встреча',e.title,e.date,e.time||'Весь день'].join(' · '))+'</span> '+
+ '<button type="button" class="btn small-btn" data-a="event" data-id="'+escape(e.id)+'">Открыть встречу</button></div>').join('');
 function crmQueueList(root,state,initial=false){
  const items=ui.crm.calls(state.mode==='waiting');
  const itemIds=new Set(items.map(t=>t.id)), stages=new Map(state.data?.stages?.map(s=>[s.id,s.name]));
@@ -560,11 +574,14 @@ function crmQueueList(root,state,initial=false){
   root.innerHTML='<section class="panel crm-stack crm-compact"><div class="crm-top"><h2>Очередь звонков</h2><span class="muted" data-crm-queue-count></span></div>'+crmModeBar(state)+
    '<form class="crm-workday" data-crm-form="workday"><label>День работы<input name="workday" type="date" required value="'+escape(ui.crm.today())+'"></label>'+
    '<button class="btn small-btn" type="submit">Назначить выбранным</button>'+crmBtn('select-all','Выбрать все')+'</form>'+
-   '<div data-crm-notice role="status"></div><div class="crm-rows" data-crm-queue-rows></div></section>';
+   '<div data-crm-notice role="status"></div><div class="crm-rows" data-crm-queue-rows></div></section>'+
+   '<section class="panel crm-stack crm-compact" data-crm-weekly></section>';
  }
  const rows=root.querySelector('[data-crm-queue-rows]');
  if(rows.dataset.signature!==body){rows.innerHTML=body;rows.dataset.signature=body}
- root.querySelector('[data-crm-queue-count]').textContent='Звонков: '+items.length+' · выбрано: '+selected.size;
+ root.querySelector('[data-crm-queue-count]').textContent=crmQueueSummary(selected);
+ const week=root.querySelector('[data-crm-weekly]'), weekBody=crmWeeklyMarkup();
+ if(week&&week.dataset.signature!==weekBody){week.innerHTML=weekBody;week.dataset.signature=weekBody}
  root.querySelector('[data-crm-form=workday] button[type=submit]').disabled=!selected.size;
  const selectAll=root.querySelector('[data-crm-action=select-all]');
  selectAll.disabled=!items.length;
@@ -599,26 +616,33 @@ function crmRuleText(d){
  return '<p>'+escape(result)+'</p><p class="muted">Первый звонок создаётся только для новых сделок в «Неразобранном», в процессе ПСТБИ.</p>'+
  (d.enabled?crmBtn('task-disable','Выключить автозадачи'):d.inbox?crmBtn('task-enable','Включить автозадачи',true):'<p class="muted">Стадия «Неразобранное» не определена однозначно.</p>');
 }
+const crmMissing=(item,tasks,meetings)=>!(tasks.get(String(item.id))||[]).some(crmIsOpen)&&!meetings.has(String(item.id));
+function crmListCaption(state){
+ const tasks=crmTaskIndex(),meetings=ui.crm.upcomingMeetings();
+ const n=state.data.items.filter(x=>crmMissing(x,tasks,meetings)).length;
+ const count='Без следующего шага на этой странице: '+n;
+ return state.mode==='missing'?count+'. У этих сделок нет ни открытой задачи, ни запланированной встречи.':crmCaption(state)+' · '+count;
+}
 function crmRows(state){
- const {data}=state, tasks=crmTaskIndex();
+ const {data}=state, tasks=crmTaskIndex(), meetings=ui.crm.upcomingMeetings();
  const names=new Map(data.stages.map(s=>[s.id,s.name]));
- const items=state.mode==='missing'?data.items.filter(x=>!(tasks.get(String(x.id))||[]).some(crmIsOpen)):data.items;
+ const items=state.mode==='missing'?data.items.filter(x=>crmMissing(x,tasks,meetings)):data.items;
  return items.length?items.map(x=>{
   const id=escape(x.id), linked=tasks.get(String(x.id))||[], next=linked.find(crmIsOpen);
-  const old=linked.filter(t=>t!==next);
+  const old=linked.filter(t=>t!==next), upcoming=meetings.get(String(x.id));
   return '<article class="crm-row"><a class="crm-deal-link" data-crm-link="'+id+'" href="'+crmLink(x.id)+'" target="_blank" rel="noopener noreferrer">'+
    '<strong>'+escape(x.title||'Без названия')+'</strong><span class="muted">'+escape(['#'+x.id,names.get(x.stageId)||x.stageId].join(' · '))+'</span></a>'+
    '<div class="crm-row-actions">'+(next?crmOpenButton(next):crmCanMake(data,x)?crmMakeButton(x):'')+
    '<button type="button" class="btn crm-fields-button" data-crm-action="detail" data-crm-id="'+id+'" aria-label="Поля сделки №'+id+'">Поля</button></div>'+
    (next?'<div class="crm-linked muted">'+escape([next.title,next.plan?'День работы: '+next.plan:'',next.due?'Срок: '+next.due+' '+(next.duetime||'18:00'):''].filter(Boolean).join(' · '))+'</div>':'')+
-   (old.length?'<details class="crm-linked"><summary>Другие задачи · '+old.length+'</summary><div class="crm-row-actions">'+old.map(t=>crmOpenButton(t,t.title)).join('')+'</div></details>':'')+'</article>';
+   crmUpcoming(upcoming)+(old.length?'<details class="crm-linked"><summary>Другие задачи · '+old.length+'</summary><div class="crm-row-actions">'+old.map(t=>crmOpenButton(t,t.title)).join('')+'</div></details>':'')+'</article>';
  }).join(''):'<p class="muted">'+(state.mode==='missing'?'На этой странице у всех сделок есть открытый шаг.': 'Записей нет.')+'</p>';
 }
 function crmList(root,state){
  const {data}=state,{stage,query}=state.failed||state;
  if(crmLocal(state)){crmQueueList(root,state,true);return}
  const options=data.stages.map(s=>'<option value="'+escape(s.id)+'"'+(stage===s.id?' selected':'')+'>'+escape(s.name)+'</option>').join('');
- const caption=state.mode==='missing'?'Показаны только сделки без открытой задачи на текущей странице.':crmCaption(state);
+ const caption=crmListCaption(state);
  root.innerHTML='<section class="panel crm-stack crm-compact"><div class="crm-top"><h2>'+escape(data.name)+'</h2>'+crmBtn('reload',state.failed?'Повторить':'Обновить')+'</div>'+crmModeBar(state)+
  '<details data-crm-filters '+(state.filtersOpen||query||stage?'open':'')+'><summary>Поиск и фильтры</summary>'+
  '<form class="crm-filter" data-crm-form="filter"><label>Поиск по названию<input name="query" type="search" maxlength="100" value="'+escape(query)+'"></label>'+
@@ -632,7 +656,7 @@ function crmList(root,state){
 function crmPatchList(root,state,prev){
  const rows=root.querySelector('.crm-rows'),pager=root.querySelector('[data-crm-pager]'),caption=root.querySelector('[data-crm-caption]');
  if(!rows||!pager||!caption){crmList(root,state);return}
- if(state.mode!=='missing')caption.textContent=crmCaption(state);
+ caption.textContent=crmListCaption(state);
  const notice=root.querySelector('[data-crm-notice]');
  if(notice)notice.textContent='';
  const data=state.data;
@@ -655,6 +679,7 @@ function crmUpdateDealRows(root,state){
  const attr=active?.dataset.crmLink?'data-crm-link':'data-crm-id';
  const action=active?.dataset.crmAction;
  const restore=rows.contains(active)&&/^\d{1,12}$/.test(key||'');
+ const caption=root.querySelector('[data-crm-caption]');if(caption)caption.textContent=crmListCaption(state);
  const body=crmRows(state);if(rows.dataset.signature===body)return;
  const opened=[...rows.querySelectorAll('details[open]')].map(e=>e.closest('article')?.querySelector('[data-crm-link]')?.dataset.crmLink);
  rows.innerHTML=body;rows.dataset.signature=body;
@@ -663,10 +688,11 @@ function crmUpdateDealRows(root,state){
 }
 function crmDetail(root,state,d){
  const value=v=>typeof v==='object'?JSON.stringify(v,null,2):String(v);
- const link=crmLink(d.id),row=state.data.items.find(x=>String(x.id)===String(d.id));
+ const link=crmLink(d.id),id=String(d.id),row=state.data.items.find(x=>String(x.id)===id);
+ const next=(crmTaskIndex().get(id)||[]).find(crmIsOpen), upcoming=ui.crm.upcomingMeetings().get(id);
  root.innerHTML='<section class="panel crm-stack">'+
- '<div class="crm-top">'+crmBtn('back','← К списку')+(row&&crmCanMake(state.data,row)?crmMakeButton(row):'')+'<a class="att-link" href="'+link+'" target="_blank" rel="noopener noreferrer">Открыть в Битрикс24 ↗</a></div>'+
- '<div><div class="eyebrow">Карточка №'+d.id+'</div><h2>'+escape(d.title||'Без названия')+'</h2></div>'+
+ '<div class="crm-top">'+crmBtn('back','← К списку')+(next?crmOpenButton(next):row&&crmCanMake(state.data,row)?crmMakeButton(row):'')+'<a class="att-link" href="'+link+'" target="_blank" rel="noopener noreferrer">Открыть в Битрикс24 ↗</a></div>'+
+ '<div><div class="eyebrow">Карточка №'+d.id+'</div><h2>'+escape(d.title||'Без названия')+'</h2></div>'+crmUpcoming(upcoming)+
  '<dl class="crm-fields">'+d.fields.map(f=>'<div><dt>'+escape(f.label)+'</dt><dd>'+escape(state.data.stages.find(s=>f.key==='stageId'&&s.id===f.value)?.name||value(f.value))+'</dd></div>').join('')+
  '</dl><p class="muted">Здесь показаны заполненные поля карточки, доступные через API. История общения, связанные карточки и файлы открываются в Битрикс24.</p></section>';
 }
@@ -863,7 +889,7 @@ document.addEventListener('change',e=>{
  if(item.checked)state.selected.add(item.value);else state.selected.delete(item.value);
  // Keep focus on the checkbox while updating only selection controls.
  const total=ui.crm.calls(state.mode==='waiting').length;
- root.querySelector('[data-crm-queue-count]').textContent='Звонков: '+total+' · выбрано: '+state.selected.size;
+ root.querySelector('[data-crm-queue-count]').textContent=crmQueueSummary(state.selected);
  root.querySelector('[data-crm-form=workday] button[type=submit]').disabled=!state.selected.size;
  root.querySelector('[data-crm-action=select-all]').textContent=state.selected.size===total?'Снять выбор':'Выбрать все';
 });

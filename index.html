@@ -196,19 +196,59 @@ function crmCalls(wait=false){
  return S.tasks.filter(t=>active(t)&&crmRef(t)?.call&&(wait?(t.crmOutcome==='waiting'):(t.crmOutcome!=='waiting')))
   .sort((a,b)=>(a.plan||'9999').localeCompare(b.plan||'9999')||attentionDue(a).localeCompare(attentionDue(b))||a.id.localeCompare(b.id));
 }
+function crmDueRows(){
+ return S.tasks.flatMap(t=>{
+  const r=crmRef(t);
+  if(!active(t)||!r?.call)return [];
+  const waiting=t.crmOutcome==='waiting';
+  const date=waiting?t.follow:t.id.startsWith('crm-auto-')?t.due:'';
+  return date&&date<=now?[{t,date,waiting}]:[];
+ }).sort((a,b)=>a.date.localeCompare(b.date)||attentionDue(a.t).localeCompare(attentionDue(b.t))||a.t.id.localeCompare(b.t.id));
+}
+function crmUpcomingMeetings(){
+ const byDeal=new Map();
+ for(const e of S.events){
+  const legacy=String(e.note||'').match(/^https:\/\/b24\.pstgu\.ru\/crm\/deal\/details\/([1-9]\d{0,11})\/$/);
+  const id=String(e.crmDealId||legacy?.[1]||'');
+  if(!/^[1-9]\d{0,11}$/.test(id)||e.removed||e.deletedByUser||!e.date||e.date<now)continue;
+  if(!byDeal.has(id))byDeal.set(id,[]);
+  byDeal.get(id).push(e);
+ }
+ for(const events of byDeal.values())events.sort((a,b)=>(a.date+'T'+(a.time||'00:00')).localeCompare(b.date+'T'+(b.time||'00:00')));
+ return byDeal;
+}
+function crmWeekly(){
+ const from=step(now,-((parse(now).getDay()+6)%7)), to=step(from,6);
+ const counts={from,to,attempts:0,conversations:0,interviews:0};
+ for(const t of S.tasks){
+  if(!crmRef(t)?.call)continue;
+  for(const entry of t.history||[]){
+   if(!entry.date||entry.date<from||entry.date>now||!['done','call'].includes(entry.type))continue;
+   const outcome=entry.crmCallResult||Object.keys(crmOutcomes).find(k=>entry.note===crmOutcomes[k]||entry.note?.startsWith(crmOutcomes[k]+' · '));
+   if(!Object.hasOwn(crmOutcomes,outcome))continue;
+   counts.attempts++;
+   if(outcome==='called'||outcome==='interview')counts.conversations++;
+   if(outcome==='interview'&&entry.crmMeetingId)counts.interviews++;
+  }
+ }
+ return counts;
+}
 let crmEntry='deals';
 const crmStageCache=new Map();
 const crmToday=()=>{
- const calls=crmCalls(),waiting=crmCalls(true);
+ const calls=crmCalls(),waiting=crmCalls(true), due=crmDueRows();
  if(!calls.length&&!waiting.length)return '';
- return '<div class="crm-today"><span><strong>CRM</strong> · Звонков в очереди: '+calls.length+(waiting.length?' · Ждут ответа: '+waiting.length:'')+
- '</span>'+btn('crm-queue','К очереди звонков','','btn small-btn')+'</div>';
+ const row=({t,waiting})=>crmCompactTask(t,'','<span class="badge amber">'+(waiting?'Вернуться к звонку':'Первый звонок')+'</span>');
+ const rows=due.slice(0,6).map(row).join('')+(due.length>6?'<details><summary>Остальные задачи · '+(due.length-6)+'</summary>'+due.slice(6).map(row).join('')+'</details>':'');
+ return panel('Нужно сегодня · CRM','<p class="muted">Первые звонки со сроком сегодня или раньше и задачи, к которым пора вернуться.</p>'+
+ (rows?'<div class="crm-rows">'+rows+'</div>':empty('Нет первых звонков и возвратов со сроком на сегодня или раньше.')),
+ badge('Задач: '+due.length,'amber')+' '+btn('crm-queue','К очереди звонков','','btn small-btn'));
 };
-function crmCompactTask(t,stage=''){
+function crmCompactTask(t,stage='',marker=''){
  const r=crmRef(t);if(!r)return '';
  stage=stage||crmStageCache.get(r.id)||'';
  return '<article class="crm-row crm-local-row"><div class="crm-summary"><a class="crm-deal-link" href="'+h(r.url)+'" target="_blank" rel="noopener noreferrer"><strong>'+h(r.title)+'</strong></a>'+
- '<span class="muted">'+h([stage,t.title].filter(Boolean).join(' · '))+'</span><span class="muted">'+h([statusNames[t.status],t.plan?'День работы: '+fmt(t.plan):'',t.due?'Срок: '+fmt(t.due)+' · '+deadlineTime(t):'',active(t)&&t.follow?'Вернуться '+fmt(t.follow):''].filter(Boolean).join(' · '))+'</span></div>'+
+ '<span class="muted">'+h([stage,t.title].filter(Boolean).join(' · '))+'</span><span class="muted">'+h([statusNames[t.status],t.plan?'День работы: '+fmt(t.plan):'',t.due?'Дедлайн: '+fmt(t.due)+' · '+deadlineTime(t):'',active(t)&&t.follow?'Дата возврата: '+fmt(t.follow):''].filter(Boolean).join(' · '))+'</span>'+marker+'</div>'+
  '<div class="crm-row-actions">'+btn('task','Открыть задачу',t.id,'btn small-btn')+(active(t)&&r.call?btn('crm-outcome','Записать итог',t.id,'btn small-btn'):'')+'</div></article>';
 }
 function crmProjectTasks(scope,ts,match){
@@ -242,9 +282,21 @@ function callOutcome(t){
  fields(label('Дата',input('call-date','','date','disabled'))+label('Время',input('call-time','18:00','time','disabled')))+
  label('Место встречи (необязательно)',input('call-location','','text','maxlength="300" disabled'),true)+'</div>'+
  '<p class="muted">Сохраняется только в «Задачнике». Если выбрана встреча, она может попасть в подключённый рабочий календарь по обычным правилам.</p>'+
+ '<p class="badge" data-call-preview role="status" aria-live="polite"></p>'+
  actions(submit('Сохранить итог')+btn('task','Отмена',t.id,'ghost'))+'</div>'));
  const f=md.querySelector('form[data-form="crm-outcome"]')||md.querySelector('form');
  const result=f.elements['call-result'], next=f.elements['call-next'], title=f.elements['call-title'], date=f.elements['call-date'], time=f.elements['call-time'], location=f.elements['call-location'];
+ const defaults={call:'Перезвонить',task:'Подготовить следующий шаг',meeting:'Собеседование'};
+ const kinds={call:'Задача: перезвонить',task:'Другая задача',meeting:'Встреча'};
+ const drafts=new Map();
+ let displayed='',manualChoice=false,edited=false;
+ function showDraft(){
+  const kind=next.value;
+  if(displayed)drafts.set(displayed,[title.value,date.value,time.value,location.value]);
+  if(kind!==displayed)[title.value,date.value,time.value,location.value]=drafts.get(kind)||[defaults[kind]||'',kind?step(now,1):'','18:00',''];
+  displayed=kind;
+  update();
+ }
  function update(){
   const kind=next.value;f.querySelector('[data-call-extra]').hidden=!kind;
   title.disabled=date.disabled=time.disabled=!kind;
@@ -252,15 +304,19 @@ function callOutcome(t){
   location.disabled=kind!=='meeting';location.closest('label').hidden=kind!=='meeting';
   f.querySelector('[data-call-tip]').textContent=kind?'Звонок будет отмечен выполненным. Будет создан только выбранный следующий шаг.':
    ['waiting','no_answer'].includes(result.value)?'Звонок останется открытым. Для ожидания ответа можно назначить день возврата следующим шагом.':'Задача звонка будет отмечена выполненной.';
+  f.querySelector('[data-call-preview]').textContent=!kind?'Без следующего шага':title.value.trim()&&date.value&&time.value?
+   kinds[kind]+' · '+title.value.trim()+' · '+fmt(date.value)+' в '+time.value+(kind==='meeting'&&location.value.trim()?' · '+location.value.trim():''):
+   kinds[kind]+' · Укажите название, дату и время';
  }
  result.addEventListener('change',()=>{
-  next.value=result.value==='no_answer'?'call':result.value==='waiting'?'call':'';
-  title.value=next.value?'Перезвонить':'';date.value=next.value?step(now,1):'';update();
+  if(!manualChoice&&!edited)next.value=['no_answer','waiting'].includes(result.value)?'call':'';
+  showDraft();
  });
- next.addEventListener('change',()=>{
-  title.value=next.value==='call'?'Перезвонить':next.value==='meeting'?'Собеседование':next.value==='task'?'Подготовить следующий шаг':'';
-  if(next.value&&!date.value)date.value=step(now,1);update();
- });
+ next.addEventListener('change',()=>{manualChoice=true;showDraft()});
+ for(const field of [title,date,time,location]){
+  const editedField=()=>{edited=true;update()};
+  field.addEventListener('input',editedField);field.addEventListener('change',editedField);
+ }
  update();
 }
 function saveCallOutcome(t,get){
@@ -276,7 +332,7 @@ function saveCallOutcome(t,get){
   plan:date,planAuto:false,follow:outcome==='waiting'?date:'',priorityLevel:t.priorityLevel||'',priority:t.priority===true,
   alertsAfter:Date.now(),media:[{id:'crm-link-'+ref.id,title:ref.title,url:ref.url}],history:[{type:'created',date:now,note:'Следующий шаг после звонка CRM'}]}):null;
  const tasks=S.tasks.map(x=>x.id===t.id?{...x,crmDealId:ref.id,crmKind:'call',crmOutcome:outcome,result,...(closed?{status:'done',closed:now,previousProgress:t.progress,progress:100,follow:''}:{}),
-  history:[...x.history,{type:closed?'done':'call',date:now,note:result,...(closed?{to:100}:{})}]}:x);
+  history:[...x.history,{type:closed?'done':'call',date:now,note:result,crmCallResult:outcome,...(event?{crmMeetingId:event.id}:{}),...(closed?{to:100}:{})}]}:x);
  if(next)tasks.push(next);
  if(!crmCommit({...S,tasks,events:event?[...S.events,event]:S.events}))return say('Не удалось сохранить итог. Данные в форме остались.');
  if(event)meeting(event);else taskView(T(next?.id||t.id));
@@ -994,7 +1050,7 @@ document.addEventListener('click',async ev=>{
   const loading=md.querySelector('[role="status"]');
   let timer;
   try{
-   const module=await Promise.race([import('./sync-app.mjs?v=2026-12-12-13'),
+   const module=await Promise.race([import('./sync-app.mjs?v=2026-12-22-01'),
     new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),6500)})]);
    if(modal.open&&loading?.isConnected)await module.openYandexConnection();
   }catch{
@@ -2170,14 +2226,15 @@ function normalizeBackup(raw){
    ...(typeof x.planAuto==='boolean'?{planAuto:x.planAuto}:{}),
    progress:number(x.progress),previousProgress:x.previousProgress===undefined?undefined:number(x.previousProgress),needsDetailsAt:number(x.needsDetailsAt,1e15),
    history:list(x.history??[]).map(r=>{obj(r);const type=str(r.type,25);return {type,date:day(r.date),note:str(r.note),field:['due','plan'].includes(r.field)?r.field:'',
-    from:type==='move'?day(r.from):number(r.from),to:type==='move'?day(r.to):number(r.to)}}),
+    from:type==='move'?day(r.from):number(r.from),to:type==='move'?day(r.to):number(r.to),
+    ...(Object.hasOwn(crmOutcomes,r.crmCallResult)?{crmCallResult:r.crmCallResult}:{}),...(ident(r.crmMeetingId)?{crmMeetingId:ident(r.crmMeetingId)}:{})}}),
    checks:list(x.checks??[],1000).map(c=>{obj(c);return {id:ident(c.id)||uid(),title:str(c.title,200),done:!!c.done}}),
    media:media(x.media),alertOff:list(x.alertOff??[],2).filter(n=>n===8||n===1),alertsAfter:Date.now(),
    reminders:list(x.reminders??[],1000).map(r=>{obj(r);return {id:ident(r.id)||uid(),date:day(r.date),time:time(r.time),
     freq:['once','daily','weekly'].includes(r.freq)?r.freq:'once',text:str(r.text,160),created:Date.now()}}).filter(r=>r.date&&r.time)});
  });
  const events=list(s.events).map(x=>{obj(x);return {...fields(x,['title','note','location','calendar','source','sourceKey','externalKey','uid','rrKey','sig'],6000),
-  id:ident(x.id),col:ident(x.col),dirs:ids(x.dirs),date:day(x.date),endDate:day(x.endDate),time:time(x.time),endTime:time(x.endTime),moved:!!x.moved,removed:!!(x.removed||x.deletedByUser),deletedByUser:!!x.deletedByUser,
+  id:ident(x.id),col:ident(x.col),dirs:ids(x.dirs),crmDealId:/^[1-9]\d{0,11}$/.test(String(x.crmDealId||''))?String(x.crmDealId):'',date:day(x.date),endDate:day(x.endDate),time:time(x.time),endTime:time(x.endTime),moved:!!x.moved,removed:!!(x.removed||x.deletedByUser),deletedByUser:!!x.deletedByUser,
   remindSince:Date.now(),eventAlertOff:!!x.eventAlertOff,eventReminders:list(x.eventReminders??[],20).map(r=>{obj(r);return {
    id:ident(r.id)||uid(),...(Number.isInteger(r.minutes)&&r.minutes>=1&&r.minutes<=10080?{minutes:r.minutes}:{date:day(r.date),time:time(r.time)}),created:Date.now()
   }}).filter(r=>r.minutes||r.date&&r.time)}});
@@ -2240,7 +2297,7 @@ function startWorkspace(){
 }
 window.zadachnikSyncHooks={
  current:()=>S,
- crm:{stages:rows=>{if(!rows.length)return crmStageCache.clear();for(const [id,title] of rows)crmStageCache.set(id,title);while(crmStageCache.size>1000)crmStageCache.delete(crmStageCache.keys().next().value)},ref:crmRef,calls:crmCalls,taskRow:crmCompactTask,plan:crmPlan,today:()=>now,consumeEntry:()=>{const v=crmEntry;crmEntry='deals';return v;}},
+ crm:{stages:rows=>{if(!rows.length)return crmStageCache.clear();for(const [id,title] of rows)crmStageCache.set(id,title);while(crmStageCache.size>1000)crmStageCache.delete(crmStageCache.keys().next().value)},ref:crmRef,calls:crmCalls,dueRows:crmDueRows,upcomingMeetings:crmUpcomingMeetings,weekly:crmWeekly,taskRow:crmCompactTask,plan:crmPlan,today:()=>now,consumeEntry:()=>{const v=crmEntry;crmEntry='deals';return v;}},
  canWrite:()=>!q('.shell').inert,
  editing:()=>modal.open, modal:md, show,
  apply:next=>{if(q('.shell').inert)return false;const ok=replaceLocalState(next);if(ok){render();document.dispatchEvent(new Event('zadachnik-crm-workspace-updated'))}return ok},
