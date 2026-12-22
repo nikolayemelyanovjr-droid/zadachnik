@@ -47,6 +47,23 @@ test('Upcoming interviews ignore removed and past meetings and preserve exact le
  assert.match(section(sync,'function crmDetail(','function crmFail('),/crmUpcoming\(upcoming\)/);
  assert.match(section(html,'function normalizeBackup(','const orders=Object.fromEntries'),/crmDealId:/);
 });
+test('A scheduled meeting counts as a next step, but eligible deals still offer manual tasks',()=>{
+ const snippets=section(sync,'const crmMissing=','function crmList(')+section(sync,'function crmDetail(','function crmFail(');
+ const source=new Function('ui','crmTaskIndex','crmIsOpen','escape','crmLink','crmOpenButton','crmCanMake','crmMakeButton','crmUpcoming','crmBtn',
+  snippets+'return {crmRows,crmDetail};');
+ const meeting={id:'synthetic-meeting'};
+ const {crmRows,crmDetail}=source({crm:{upcomingMeetings:()=>new Map([['1',[meeting]]])}},()=>new Map(),()=>true,String,()=> '#',
+  ()=>'<span>Открыть задачу</span>',()=>true,()=>'<button>＋ Задача</button>',es=>es?.length?'<span>Назначена встреча</span>':'',()=> '');
+ const data={items:[{id:'1',title:'Тестовая сделка',stageId:'other'}],stages:[{id:'other',name:'Проверка'}]};
+ const state={data,mode:'deals'};
+ assert.match(crmRows(state),/＋ Задача/);
+ assert.match(crmRows(state),/Назначена встреча/);
+ assert.doesNotMatch(crmRows({...state,mode:'missing'}),/Тестовая сделка/);
+ const root={innerHTML:''};
+ crmDetail(root,state,{...data.items[0],fields:[]});
+ assert.match(root.innerHTML,/＋ Задача/);
+ assert.match(root.innerHTML,/Назначена встреча/);
+});
 test('Weekly stats count saved dated outcomes, not backlog, and interviews need meeting link',()=>{
  const entry=(date,crmCallResult,props={})=>({type:'call',date,crmCallResult,...props});
  const first=call(1,{history:[entry('2026-12-20','called'),entry('2026-12-21','no_answer'),

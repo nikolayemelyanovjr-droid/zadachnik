@@ -632,7 +632,7 @@ function crmRows(state){
   const old=linked.filter(t=>t!==next), upcoming=meetings.get(String(x.id));
   return '<article class="crm-row"><a class="crm-deal-link" data-crm-link="'+id+'" href="'+crmLink(x.id)+'" target="_blank" rel="noopener noreferrer">'+
    '<strong>'+escape(x.title||'Без названия')+'</strong><span class="muted">'+escape(['#'+x.id,names.get(x.stageId)||x.stageId].join(' · '))+'</span></a>'+
-   '<div class="crm-row-actions">'+(next?crmOpenButton(next):!upcoming?.length&&crmCanMake(data,x)?crmMakeButton(x):'')+
+   '<div class="crm-row-actions">'+(next?crmOpenButton(next):crmCanMake(data,x)?crmMakeButton(x):'')+
    '<button type="button" class="btn crm-fields-button" data-crm-action="detail" data-crm-id="'+id+'" aria-label="Поля сделки №'+id+'">Поля</button></div>'+
    (next?'<div class="crm-linked muted">'+escape([next.title,next.plan?'День работы: '+next.plan:'',next.due?'Срок: '+next.due+' '+(next.duetime||'18:00'):''].filter(Boolean).join(' · '))+'</div>':'')+
    crmUpcoming(upcoming)+(old.length?'<details class="crm-linked"><summary>Другие задачи · '+old.length+'</summary><div class="crm-row-actions">'+old.map(t=>crmOpenButton(t,t.title)).join('')+'</div></details>':'')+'</article>';
@@ -691,7 +691,7 @@ function crmDetail(root,state,d){
  const link=crmLink(d.id),id=String(d.id),row=state.data.items.find(x=>String(x.id)===id);
  const next=(crmTaskIndex().get(id)||[]).find(crmIsOpen), upcoming=ui.crm.upcomingMeetings().get(id);
  root.innerHTML='<section class="panel crm-stack">'+
- '<div class="crm-top">'+crmBtn('back','← К списку')+(next?crmOpenButton(next):!upcoming?.length&&row&&crmCanMake(state.data,row)?crmMakeButton(row):'')+'<a class="att-link" href="'+link+'" target="_blank" rel="noopener noreferrer">Открыть в Битрикс24 ↗</a></div>'+
+ '<div class="crm-top">'+crmBtn('back','← К списку')+(next?crmOpenButton(next):row&&crmCanMake(state.data,row)?crmMakeButton(row):'')+'<a class="att-link" href="'+link+'" target="_blank" rel="noopener noreferrer">Открыть в Битрикс24 ↗</a></div>'+
  '<div><div class="eyebrow">Карточка №'+d.id+'</div><h2>'+escape(d.title||'Без названия')+'</h2></div>'+crmUpcoming(upcoming)+
  '<dl class="crm-fields">'+d.fields.map(f=>'<div><dt>'+escape(f.label)+'</dt><dd>'+escape(state.data.stages.find(s=>f.key==='stageId'&&s.id===f.value)?.name||value(f.value))+'</dd></div>').join('')+
  '</dl><p class="muted">Здесь показаны заполненные поля карточки, доступные через API. История общения, связанные карточки и файлы открываются в Битрикс24.</p></section>';
